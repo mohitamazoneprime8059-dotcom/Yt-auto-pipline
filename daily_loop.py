@@ -1,9 +1,6 @@
 import asyncio
-import base64
 import json
 import os
-import pickle
-import re
 import subprocess
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -125,57 +122,21 @@ def load_credentials():
     client_secret = os.environ.get("YT_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("YT_REFRESH_TOKEN", "").strip()
 
-    creds = None
-
-    if client_id and client_secret and refresh_token:
-        creds = Credentials(
-            token=None,
-            refresh_token=refresh_token,
-            token_uri="https://oauth2.googleapis.com/token",
-            client_id=client_id,
-            client_secret=client_secret,
-            scopes=["https://www.googleapis.com/auth/youtube.upload"],
+    if not (client_id and client_secret and refresh_token):
+        raise RuntimeError(
+            "YT_CLIENT_ID, YT_CLIENT_SECRET, ya YT_REFRESH_TOKEN missing hai."
         )
-    else:
-        b64_token = os.environ.get("YT_TOKEN_B64", "").strip()
-        if not b64_token:
-            raise RuntimeError(
-                "YouTube credentials nahi mile: YT_CLIENT_ID/YT_CLIENT_SECRET/YT_REFRESH_TOKEN ya YT_TOKEN_B64 set karein."
-            )
 
-        cleaned = re.sub(r"[^A-Za-z0-9+/=]", "", b64_token)
-        cleaned = cleaned.rstrip("=")
-        cleaned += "=" * (-len(cleaned) % 4)
-        raw = base64.b64decode(cleaned)
+    creds = Credentials(
+        token=None,
+        refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=["https://www.googleapis.com/auth/youtube.upload"],
+    )
 
-        try:
-            loaded = pickle.loads(raw)
-            if isinstance(loaded, dict) and loaded.get("refresh_token"):
-                creds = Credentials(
-                    token=loaded.get("token"),
-                    refresh_token=loaded.get("refresh_token"),
-                    token_uri=loaded.get("token_uri", "https://oauth2.googleapis.com/token"),
-                    client_id=loaded.get("client_id", client_id),
-                    client_secret=loaded.get("client_secret", client_secret),
-                    scopes=loaded.get("scopes", ["https://www.googleapis.com/auth/youtube.upload"]),
-                )
-            else:
-                creds = loaded
-        except Exception:
-            try:
-                obj = json.loads(raw.decode("utf-8"))
-                creds = Credentials(
-                    token=obj.get("token"),
-                    refresh_token=obj.get("refresh_token"),
-                    token_uri=obj.get("token_uri", "https://oauth2.googleapis.com/token"),
-                    client_id=obj.get("client_id", client_id),
-                    client_secret=obj.get("client_secret", client_secret),
-                    scopes=obj.get("scopes", ["https://www.googleapis.com/auth/youtube.upload"]),
-                )
-            except Exception as exc:
-                raise RuntimeError(f"YT_TOKEN_B64 decode/load fail: {exc}") from exc
-
-    if creds and getattr(creds, "expired", False) and getattr(creds, "refresh_token", None):
+    if not creds.token or getattr(creds, "expired", False):
         creds.refresh(Request())
 
     return creds
@@ -446,4 +407,3 @@ if __name__ == "__main__":
         geo=os.environ.get("TREND_GEO", "IN"),
         privacy=os.environ.get("YT_PRIVACY", "private"),
     )
-    
