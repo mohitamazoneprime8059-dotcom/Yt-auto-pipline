@@ -35,4 +35,3 @@ jobs:
           TREND_GEO: "IN"
           YT_PRIVACY: "private"
         run: python daily_loop.py
-        
