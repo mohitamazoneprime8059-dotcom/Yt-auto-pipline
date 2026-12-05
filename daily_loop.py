@@ -127,4 +127,24 @@ def run_loop(geo="IN", privacy="private", d="output"):
         )
 
     mp = f"{d}/metadata.json"
-    m = json.load(open(
+    m = json.load(open(mp, encoding="utf-8")) if os.path.exists(mp) else {}
+    desc_line = pack["description"].splitlines()[0] if pack.get("description") else ""
+    m["trend_16_9_final.mp4"] = {
+        "title": pack["title"][:95],
+        "description": desc_line + "\n\n#trending #shorts #video",
+        "tags": ["trending", "16:9", pack["topic"][:25].strip()],
+        "privacy": privacy,
+        "thumbnail": thumb,
+    }
+    with open(mp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(m, indent=2))
+
+    auto_upload_final(d=d, privacy=privacy)
+    print("Loop done:", pack["topic"])
+
+
+if __name__ == "__main__":
+    run_loop(
+        geo=os.environ.get("TREND_GEO", "IN"),
+        privacy=os.environ.get("YT_PRIVACY", "private"),
+    )
