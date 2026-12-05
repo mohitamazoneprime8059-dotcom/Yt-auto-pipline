@@ -427,5 +427,5 @@ if __name__ == "__main__":
     run_loop(
         geo=os.environ.get("TREND_GEO", "IN"),
         privacy=os.environ.get("YT_PRIVACY", "private"),
-    )
+        )
     
