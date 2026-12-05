@@ -119,7 +119,7 @@ def fetch_trends(geo="IN", limit=1):
         return []
 
 
-def load_credentials(token_path="token.pickle"):
+def load_credentials(token_path="/tmp/runtime_token.pickle"):
     client_id = os.environ.get("YT_CLIENT_ID", "").strip()
     client_secret = os.environ.get("YT_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("YT_REFRESH_TOKEN", "").strip()
@@ -139,15 +139,28 @@ def load_credentials(token_path="token.pickle"):
         cleaned = re.sub(r"[^A-Za-z0-9+/=]", "", b64_token)
         cleaned = cleaned.rstrip("=")
         cleaned += "=" * (-len(cleaned) % 4)
+        raw = base64.b64decode(cleaned)
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+            if isinstance(obj, dict) and obj.get("refresh_token"):
+                return Credentials(
+                    token=obj.get("token"),
+                    refresh_token=obj.get("refresh_token"),
+                    token_uri=obj.get("token_uri", "https://oauth2.googleapis.com/token"),
+                    client_id=obj.get("client_id", client_id),
+                    client_secret=obj.get("client_secret", client_secret),
+                    scopes=obj.get("scopes", ["https://www.googleapis.com/auth/youtube.upload"]),
+                )
+        except Exception:
+            pass
         with open(token_path, "wb") as f:
-            f.write(base64.b64decode(cleaned))
+            f.write(raw)
+        with open(token_path, "rb") as f:
+            return pickle.load(f)
 
-    if not os.path.exists(token_path):
-        raise FileNotFoundError(
-            "Missing YouTube credentials. Set YT_CLIENT_ID, YT_CLIENT_SECRET, and YT_REFRESH_TOKEN."
-        )
-    with open(token_path, "rb") as f:
-        return pickle.load(f)
+    raise RuntimeError(
+        "YouTube auth missing: GitHub Secrets mein YT_CLIENT_ID, YT_CLIENT_SECRET, aur YT_REFRESH_TOKEN set karein."
+    )
 
 
 def ensure_hindi_font(cache_path="/tmp/NotoSansDevanagari-Bold.ttf"):
@@ -369,7 +382,7 @@ def build_story_short(story, d="output"):
 
 
 def auto_upload_final(vid_path, thumb_path, story, privacy="private"):
-    creds = load_credentials("token.pickle")
+    creds = load_credentials("/tmp/runtime_token.pickle")
     yt = build("youtube", "v3", credentials=creds)
 
     body = {
@@ -414,5 +427,5 @@ if __name__ == "__main__":
     run_loop(
         geo=os.environ.get("TREND_GEO", "IN"),
         privacy=os.environ.get("YT_PRIVACY", "private"),
-      )
-      
+    )
+    
