@@ -2,11 +2,13 @@ import asyncio
 import base64
 import json
 import os
+import pickle
 import re
 import subprocess
 import urllib.request
 import xml.etree.ElementTree as ET
 import edge_tts
+from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -123,18 +125,10 @@ def load_credentials():
     client_secret = os.environ.get("YT_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("YT_REFRESH_TOKEN", "").strip()
 
-    missing = [
-        name
-        for name, val in [
-            ("YT_CLIENT_ID", client_id),
-            ("YT_CLIENT_SECRET", client_secret),
-            ("YT_REFRESH_TOKEN", refresh_token),
-        ]
-        if not val
-    ]
+    creds = None
 
-    if not missing:
-        return Credentials(
+    if client_id and client_secret and refresh_token:
+        creds = Credentials(
             token=None,
             refresh_token=refresh_token,
             token_uri="https://oauth2.googleapis.com/token",
@@ -142,17 +136,35 @@ def load_credentials():
             client_secret=client_secret,
             scopes=["https://www.googleapis.com/auth/youtube.upload"],
         )
+    else:
+        b64_token = os.environ.get("YT_TOKEN_B64", "").strip()
+        if not b64_token:
+            raise RuntimeError(
+                "YouTube credentials nahi mile: YT_CLIENT_ID/YT_CLIENT_SECRET/YT_REFRESH_TOKEN ya YT_TOKEN_B64 set karein."
+            )
 
-    b64_token = os.environ.get("YT_TOKEN_B64", "").strip()
-    if b64_token:
         cleaned = re.sub(r"[^A-Za-z0-9+/=]", "", b64_token)
         cleaned = cleaned.rstrip("=")
         cleaned += "=" * (-len(cleaned) % 4)
+        raw = base64.b64decode(cleaned)
+
         try:
-            raw = base64.b64decode(cleaned)
-            obj = json.loads(raw.decode("utf-8"))
-            if isinstance(obj, dict) and obj.get("refresh_token"):
-                return Credentials(
+            loaded = pickle.loads(raw)
+            if isinstance(loaded, dict) and loaded.get("refresh_token"):
+                creds = Credentials(
+                    token=loaded.get("token"),
+                    refresh_token=loaded.get("refresh_token"),
+                    token_uri=loaded.get("token_uri", "https://oauth2.googleapis.com/token"),
+                    client_id=loaded.get("client_id", client_id),
+                    client_secret=loaded.get("client_secret", client_secret),
+                    scopes=loaded.get("scopes", ["https://www.googleapis.com/auth/youtube.upload"]),
+                )
+            else:
+                creds = loaded
+        except Exception:
+            try:
+                obj = json.loads(raw.decode("utf-8"))
+                creds = Credentials(
                     token=obj.get("token"),
                     refresh_token=obj.get("refresh_token"),
                     token_uri=obj.get("token_uri", "https://oauth2.googleapis.com/token"),
@@ -160,13 +172,13 @@ def load_credentials():
                     client_secret=obj.get("client_secret", client_secret),
                     scopes=obj.get("scopes", ["https://www.googleapis.com/auth/youtube.upload"]),
                 )
-        except Exception as exc:
-            raise RuntimeError(f"YT_TOKEN_B64 valid JSON nahi hai: {exc}") from exc
+            except Exception as exc:
+                raise RuntimeError(f"YT_TOKEN_B64 decode/load fail: {exc}") from exc
 
-    raise RuntimeError(
-        f"GitHub Secrets mein ye missing/khaali hain: {', '.join(missing)}. "
-        "Settings -> Secrets and variables -> Actions mein inhe set karo."
-    )
+    if creds and getattr(creds, "expired", False) and getattr(creds, "refresh_token", None):
+        creds.refresh(Request())
+
+    return creds
 
 
 def ensure_hindi_font(cache_path="/tmp/NotoSansDevanagari-Bold.ttf"):
