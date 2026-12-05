@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import pickle
+import re
 import subprocess
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -28,8 +29,11 @@ def fetch_trends(geo="IN", limit=1):
 def load_credentials(token_path="token.pickle"):
     b64_token = os.environ.get("YT_TOKEN_B64", "").strip()
     if b64_token:
+        cleaned = re.sub(r"[^A-Za-z0-9+/=]", "", b64_token)
+        cleaned = cleaned.rstrip("=")
+        cleaned += "=" * (-len(cleaned) % 4)
         with open(token_path, "wb") as f:
-            f.write(base64.b64decode(b64_token))
+            f.write(base64.b64decode(cleaned))
     if not os.path.exists(token_path):
         raise FileNotFoundError(
             "Missing YouTube token. Set YT_TOKEN_B64 secret or provide token.pickle."
