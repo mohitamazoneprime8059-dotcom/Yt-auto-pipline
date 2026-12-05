@@ -1,0 +1,32 @@
+name: Daily YouTube Trend Pipeline
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install Python dependencies
+        run: pip install google-api-python-client google-auth google-auth-httplib2 google-auth-oauthlib
+
+      - name: Run daily loop
+        env:
+          YT_TOKEN_B64: ${{ secrets.YT_TOKEN_B64 }}
+          TREND_GEO: "IN"
+          YT_PRIVACY: "private"
+        run: python daily_loop.py
+        
