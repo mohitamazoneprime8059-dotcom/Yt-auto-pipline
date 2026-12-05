@@ -2,7 +2,6 @@ import asyncio
 import base64
 import json
 import os
-import pickle
 import re
 import subprocess
 import urllib.request
@@ -119,12 +118,22 @@ def fetch_trends(geo="IN", limit=1):
         return []
 
 
-def load_credentials(token_path="/tmp/runtime_token.pickle"):
+def load_credentials():
     client_id = os.environ.get("YT_CLIENT_ID", "").strip()
     client_secret = os.environ.get("YT_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("YT_REFRESH_TOKEN", "").strip()
 
-    if client_id and client_secret and refresh_token:
+    missing = [
+        name
+        for name, val in [
+            ("YT_CLIENT_ID", client_id),
+            ("YT_CLIENT_SECRET", client_secret),
+            ("YT_REFRESH_TOKEN", refresh_token),
+        ]
+        if not val
+    ]
+
+    if not missing:
         return Credentials(
             token=None,
             refresh_token=refresh_token,
@@ -139,8 +148,8 @@ def load_credentials(token_path="/tmp/runtime_token.pickle"):
         cleaned = re.sub(r"[^A-Za-z0-9+/=]", "", b64_token)
         cleaned = cleaned.rstrip("=")
         cleaned += "=" * (-len(cleaned) % 4)
-        raw = base64.b64decode(cleaned)
         try:
+            raw = base64.b64decode(cleaned)
             obj = json.loads(raw.decode("utf-8"))
             if isinstance(obj, dict) and obj.get("refresh_token"):
                 return Credentials(
@@ -151,15 +160,12 @@ def load_credentials(token_path="/tmp/runtime_token.pickle"):
                     client_secret=obj.get("client_secret", client_secret),
                     scopes=obj.get("scopes", ["https://www.googleapis.com/auth/youtube.upload"]),
                 )
-        except Exception:
-            pass
-        with open(token_path, "wb") as f:
-            f.write(raw)
-        with open(token_path, "rb") as f:
-            return pickle.load(f)
+        except Exception as exc:
+            raise RuntimeError(f"YT_TOKEN_B64 valid JSON nahi hai: {exc}") from exc
 
     raise RuntimeError(
-        "YouTube auth missing: GitHub Secrets mein YT_CLIENT_ID, YT_CLIENT_SECRET, aur YT_REFRESH_TOKEN set karein."
+        f"GitHub Secrets mein ye missing/khaali hain: {', '.join(missing)}. "
+        "Settings -> Secrets and variables -> Actions mein inhe set karo."
     )
 
 
@@ -382,7 +388,7 @@ def build_story_short(story, d="output"):
 
 
 def auto_upload_final(vid_path, thumb_path, story, privacy="private"):
-    creds = load_credentials("/tmp/runtime_token.pickle")
+    creds = load_credentials()
     yt = build("youtube", "v3", credentials=creds)
 
     body = {
@@ -427,5 +433,5 @@ if __name__ == "__main__":
     run_loop(
         geo=os.environ.get("TREND_GEO", "IN"),
         privacy=os.environ.get("YT_PRIVACY", "private"),
-        )
+    )
     
