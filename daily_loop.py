@@ -179,32 +179,5 @@ def generate_scene_prompts(client, topic, sentences):
             )
             raw_prompts = [
                 re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
-                for line in (res.text or "").splitlines()
-                if len(line.strip()) > 15
-            ]
-        except Exception as e:
-            print("Scene prompt fallback:", e)
-
-    if len(raw_prompts) < count:
-        raw_prompts = [
-            f"Expressive main character in scene for '{s}' around '{topic}', "
-            "detailed attire, dramatic surroundings, flying dust and atmospheric light"
-            for s in selected
-        ]
-
-    enriched = [
-        _enrich_scene_prompt(raw_prompts[i], topic, selected[i], i)
-        for i in range(count)
-    ]
-    for idx, ep in enumerate(enriched):
-        print(f"Scene {idx + 1} Prompt: {ep}")
-    return enriched
-
-
-def _is_valid_image(img):
-    if img is None:
-        return False
-    arr = np.asarray(img, dtype=np.float32)
-    if arr.ndim != 3 or arr.shape[2] != 3:
-
-        
+                for
+            
