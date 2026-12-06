@@ -1,7 +1,12 @@
+import asyncio
+import math
+import os
+import random
+import re
 import subprocess
 import sys
 
-PACKAGES = [
+for pkg in [
     "numpy",
     "Pillow",
     "moviepy==1.0.3",
@@ -10,24 +15,9 @@ PACKAGES = [
     "google-api-python-client",
     "google-auth",
     "google-auth-oauthlib",
-]
+]:
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", pkg], check=False)
 
-
-def install_deps():
-    for pkg in PACKAGES:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-q", pkg],
-            check=False,
-        )
-
-
-install_deps()
-
-import asyncio
-import math
-import os
-import random
-import re
 import edge_tts
 import numpy as np
 from google import genai
@@ -44,7 +34,7 @@ SHOT_DURATION = TARGET_DURATION / TOTAL_SHOTS
 FPS = 24
 FRAME_W = 1080
 FRAME_H = 1920
-VOICE = "hi-IN-MadhurNeural"
+VOICE_NAME = "hi-IN-MadhurNeural"
 
 THEMES = [
     [(18, 8, 36), (72, 24, 96), (255, 165, 60), (10, 5, 20)],
@@ -79,90 +69,254 @@ MOTIONS = [
 ]
 
 
-def generate_story():
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+def get_story():
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
     topic = random.choice(TOPICS)
-    if api_key:
-        try:
-            prompt = (
-                f"Write a gripping 100-word Hindi YouTube Shorts narration on '{topic}' "
-                "with short sentences ending in '।'. No emojis, no markdown, no scene notes."
-            )
-            client = genai.Client(api_key=api_key)
-            resp = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-            )
-            cleaned = re.sub(r"[*#\[\]()]", "", resp.text or "").strip()
-            if len(cleaned.split()) >= 40:
-                return f"{topic[:55]} #shorts #hindistory", cleaned
-        except Exception as err:
-            print("Gemini fallback:", err)
+    if not key:
+        return FALLBACK_TITLE, FALLBACK_STORY
+    try:
+        prompt = (
+            f"Write a gripping 100-word Hindi YouTube Shorts narration on '{topic}' "
+            "with short sentences ending in '।'. No emojis, no markdown, no scene notes."
+        )
+        client = genai.Client(api_key=key)
+        res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        txt = re.sub(r"[*#\[\]()]", "", res.text or "").strip()
+        if len(txt.split()) >= 40:
+            return f"{topic[:55]} #shorts #hindistory", txt
+    except Exception as e:
+        print("Gemini fallback:", e)
     return FALLBACK_TITLE, FALLBACK_STORY
 
 
-async def _tts_save(text, out_path):
-    comm = edge_tts.Communicate(text, VOICE, rate="+12%")
-    await comm.save(out_path)
+async def save_tts(text, out_file):
+    comm = edge_tts.Communicate(text, VOICE_NAME, rate="+12%")
+    await comm.save(out_file)
 
 
-def generate_voiceover(text, out_path="voice.mp3"):
-    asyncio.run(_tts_save(text, out_path))
-    return out_path
+def make_voice(text, out_file="voice.mp3"):
+    asyncio.run(save_tts(text, out_file))
+    return out_file
 
 
-def _get_font(size):
-    candidates = [
+def get_font(size):
+    for p in [
         "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ]
-    for font_path in candidates:
-        if os.path.exists(font_path):
-            return ImageFont.truetype(font_path, size)
+    ]:
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
     return ImageFont.load_default()
 
 
-def _shot_seed(shot_idx, caption):
-    total_ord = sum(ord(ch) for ch in caption)
-    return shot_idx * 7919 + total_ord
-
-
-def _make_bg_array(top_rgb, bot_rgb, cw, ch):
-    y_vals = np.linspace(0.0, 1.0, ch)[:, None]
-    top_arr = np.array(top_rgb, dtype=np.float32)
-    bot_arr = np.array(bot_rgb, dtype=np.float32)
-    out = top_arr * (1.0 - y_vals[..., None]) + bot_arr * y_vals[..., None]
-    return np.clip(out, 0, 255).astype(np.uint8)
-
-
-def _draw_2d_shot(shot_idx, caption):
-    seed_val = _shot_seed(shot_idx, caption)
-    rng = random.Random(seed_val)
-    top_rgb, bot_rgb, acc_rgb, fg_rgb = THEMES[(shot_idx // 4) % len(THEMES)]
+def build_base_shot(shot_idx, caption):
+    seed = shot_idx * 7919 + sum(ord(c) for c in caption)
+    rng = random.Random(seed)
+    top_c, bot_c, acc_c, fg_c = THEMES[(shot_idx // 4) % len(THEMES)]
 
     cw = int(FRAME_W * 1.3)
     ch = int(FRAME_H * 1.3)
-    bg_arr = _make_bg_array(top_rgb, bot_rgb, cw, ch)
+    yg = np.linspace(0.0, 1.0, ch)[:, None]
+    t_arr = np.array(top_c, dtype=np.float32)
+    b_arr = np.array(bot_c, dtype=np.float32)
+    bg = np.clip(t_arr * (1.0 - yg[..., None]) + b_arr * yg[..., None], 0, 255).astype(np.uint8)
 
-    img = Image.fromarray(bg_arr, mode="RGB")
+    img = Image.fromarray(bg, mode="RGB")
     draw = ImageDraw.Draw(img, "RGBA")
-    style_idx = shot_idx % 5
+    style = shot_idx % 5
 
-    orb_x = int(cw * rng.uniform(0.22, 0.78))
-    orb_y = int(ch * rng.uniform(0.18, 0.44))
-    if style_idx in (0, 2, 4):
-        orb_r = rng.randint(150, 340)
+    ox = int(cw * rng.uniform(0.22, 0.78))
+    oy = int(ch * rng.uniform(0.18, 0.44))
+    orad = rng.randint(150, 340) if style in (0, 2, 4) else rng.randint(75, 165)
+
+    for k in range(5, 0, -1):
+        r = int(orad * (1.0 + k * 0.28))
+        draw.ellipse([ox - r, oy - r, ox + r, oy + r], fill=(*acc_c, int(30 / k)))
+
+    draw.ellipse([ox - orad, oy - orad, ox + orad, oy + orad], fill=(*acc_c, 160))
+
+    for _ in range(10 if style in (1, 3) else 5):
+        ang = rng.uniform(-1.15, 1.15) - math.pi / 2.0
+        x2 = ox + int(math.cos(ang) * 1800)
+        y2 = oy + int(math.sin(ang) * 1800)
+        draw.line([(ox, oy), (x2, y2)], fill=(*acc_c, rng.randint(25, 75)), width=rng.randint(18, 70))
+
+    mid_c = tuple(max(0, int(v * 0.45)) for v in bot_c)
+    hy = int(ch * rng.uniform(0.54, 0.72))
+    hills = [(int((cw / 8) * s), hy + rng.randint(-150, 120)) for s in range(1, 9)]
+    draw.polygon([(0, ch), (0, hy)] + hills + [(cw, ch)], fill=(*mid_c, 240))
+
+    fy = int(ch * 0.78)
+    if style in (0, 2):
+        hx = int(cw * rng.uniform(0.36, 0.64))
+        hhy = fy - rng.randint(40, 130)
+        draw.polygon([(hx, hhy - 145), (hx - 80, hhy + 135), (hx + 90, hhy + 135)], fill=(*fg_c, 255))
+        draw.ellipse([hx - 30, hhy - 200, hx + 30, hhy - 140], fill=(*fg_c, 255))
+        draw.arc([hx - 32, hhy - 202, hx + 32, hhy - 138], 200, 340, fill=(*acc_c, 230), width=5)
+    elif style in (1, 4):
+        pw = rng.randint(110, 195)
+        draw.rectangle([0, 0, pw, ch], fill=(*fg_c, 250))
+        draw.rectangle([cw - pw, 0, cw, ch], fill=(*fg_c, 250))
     else:
-        orb_r = rng.randint(75, 165)
+        for k in range(3):
+            y1 = int(ch * 0.65) + k * 48
+            y2 = int(ch * 0.34) + k * 48
+            draw.line([(0, y1), (cw, y2)], fill=(*acc_c, 190 - k * 45), width=18 - k * 4)
 
-    for step in range(5, 0, -1):
-        rad = int(orb_r * (1.0 + step * 0.28))
-        alpha = int(30 / step)
-        draw.ellipse(
-            [orb_x - rad, orb_y - rad, orb_x + rad, orb_y + rad],
-            fill=(*acc_rgb, alpha),
+    draw.rectangle([0, fy, cw, ch], fill=(*fg_c, 255))
+
+    for _ in range(55):
+        px = rng.randint(0, cw)
+        py = rng.randint(0, ch)
+        pr = rng.randint(3, 10)
+        draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*acc_c, rng.randint(95, 225)))
+
+    return img.filter(ImageFilter.GaussianBlur(0.7))
+
+
+def add_caption(frame_arr, caption):
+    if not caption:
+        return frame_arr
+    img = Image.fromarray(frame_arr)
+    draw = ImageDraw.Draw(img, "RGBA")
+    font = get_font(54)
+
+    lines = []
+    buf = ""
+    for w in caption.split():
+        cand = (buf + " " + w).strip()
+        if len(cand) <= 24:
+            buf = cand
+        else:
+            if buf:
+                lines.append(buf)
+            buf = w
+    if buf:
+        lines.append(buf)
+    lines = lines[:2]
+
+    ys = int(FRAME_H * 0.74)
+    bot_y = ys + 74 * len(lines) + 38
+    draw.rounded_rectangle(
+        [65, ys, FRAME_W - 65, bot_y],
+        radius=24,
+        fill=(8, 8, 16, 180),
+        outline=(255, 190, 80, 220),
+        width=3,
+    )
+
+    for idx, line in enumerate(lines):
+        bb = draw.textbbox((0, 0), line, font=font)
+        tx = (FRAME_W - (bb[2] - bb[0])) // 2
+        ty = ys + 16 + idx * 72
+        draw.text((tx + 3, ty + 3), line, font=font, fill=(0, 0, 0, 235))
+        draw.text((tx, ty), line, font=font, fill=(255, 255, 255, 255))
+
+    return np.array(img)
+
+
+def make_shot_clip(shot_idx, caption):
+    base = build_base_shot(shot_idx, caption)
+    bw, bh = base.size
+    z0, z1, px0, px1, py0, py1 = MOTIONS[shot_idx % len(MOTIONS)]
+
+    def render_t(t):
+        p = min(1.0, max(0.0, t / SHOT_DURATION))
+        ease = 1.0 - (1.0 - p) ** 2
+        z = z0 + (z1 - z0) * ease
+        cx = int(bw * (px0 + (px1 - px0) * ease))
+        cy = int(bh * (py0 + (py1 - py0) * ease))
+
+        cw = min(bw, int(FRAME_W / z))
+        ch = min(bh, int(FRAME_H / z))
+        x1 = max(0, min(bw - cw, cx - cw // 2))
+        y1 = max(0, min(bh - ch, cy - ch // 2))
+
+        cropped = base.crop((x1, y1, x1 + cw, y1 + ch)).resize(
+            (FRAME_W, FRAME_H),
+            Image.Resampling.BILINEAR,
         )
+        arr = np.array(cropped)
+        if shot_idx % 4 == 0 and t < 0.06:
+            arr = np.clip(arr.astype(np.int16) + 55, 0, 255).astype(np.uint8)
+        return add_caption(arr, caption)
 
-    draw.ellipse(
-        [orb_x - orb_r, orb
-    
+    return ImageClip(render_t, duration=SHOT_DURATION).set_fps(FPS)
+
+
+def make_video(story, audio_path, out_path="video_1.mp4"):
+    sents = [s.strip() for s in re.split(r"[।.!?]+", story) if s.strip()] or [story]
+    clips = []
+    for i in range(TOTAL_SHOTS):
+        idx = min(len(sents) - 1, int((i / TOTAL_SHOTS) * len(sents)))
+        clips.append(make_shot_clip(i, sents[idx]))
+
+    vid = concatenate_videoclips(clips, method="compose")
+    aud = None
+    if audio_path and os.path.exists(audio_path):
+        aud = AudioFileClip(audio_path)
+        if aud.duration > TARGET_DURATION:
+            aud = aud.subclip(0, TARGET_DURATION)
+        vid = vid.set_audio(aud)
+
+    vid.write_videofile(
+        out_path,
+        fps=FPS,
+        codec="libx264",
+        audio_codec="aac",
+        preset="ultrafast",
+        threads=4,
+        logger=None,
+    )
+    if aud is not None:
+        aud.close()
+    vid.close()
+    for c in clips:
+        c.close()
+    return out_path
+
+
+def push_to_youtube(video_path, title, description):
+    creds = Credentials(
+        token=None,
+        refresh_token=os.environ["YT_REFRESH_TOKEN"].strip(),
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ["YT_CLIENT_ID"].strip(),
+        client_secret=os.environ["YT_CLIENT_SECRET"].strip(),
+        scopes=["https://www.googleapis.com/auth/youtube.upload"],
+    )
+    creds.refresh(Request())
+    yt = build("youtube", "v3", credentials=creds)
+
+    body = {
+        "snippet": {
+            "title": title[:95],
+            "description": description + "\n\n#shorts #hindistory",
+            "tags": ["shorts", "hindi story", "mystery"],
+            "categoryId": "24",
+        },
+        "status": {
+            "privacyStatus": "public",
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+
+    media = MediaFileUpload(video_path, chunksize=-1, resumable=True, mimetype="video/mp4")
+    req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
+    resp = None
+    while resp is None:
+        _, resp = req.next_chunk()
+    print("Uploaded Video ID:", resp.get("id"))
+
+
+def main():
+    title, story = get_story()
+    print("Title:", title)
+    audio_path = make_voice(story, "voice.mp3")
+    video_path = make_video(story, audio_path, "video_1.mp4")
+    push_to_youtube(video_path, title, story)
+
+
+if __name__ == "__main__":
+    main()
+        
