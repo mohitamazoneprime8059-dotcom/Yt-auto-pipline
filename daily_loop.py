@@ -1,193 +1,186 @@
 import asyncio
-import json
+import math
 import os
+import random
+import re
 import subprocess
-import urllib.request
-import xml.etree.ElementTree as ET
+import sys
+
 import edge_tts
+import numpy as np
+from google import genai
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-from PIL import Image, ImageDraw, ImageFont
+from moviepy.editor import AudioFileClip, ImageClip, concatenate_videoclips
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+# ==================== SETTINGS ====================
+TARGET_DURATION = 40.0
+TOTAL_SHOTS = 80
+SHOT_DURATION = TARGET_DURATION / TOTAL_SHOTS  # Exact 0.50 sec per shot
+FPS = 24
+W, H = 1080, 1920
+VOICE = "hi-IN-MadhurNeural"
 
-STORIES = [
-    {
-        "topic": "राहु और केतु की कथा",
-        "title": "राहु और केतु दो नहीं, एक हैं! | ग्रहण की रहस्यमयी कथा",
-        "description": (
-            "समुद्र मंथन के दौरान स्वरभानु ने अमृत पिया और सुदर्शन चक्र से दो हिस्सों में बंट गया—"
-            "सिर राहु और धड़ केतु बना। जानिए ग्रहण और इसके गूढ़ अर्थ की कहानी।\n\n"
-            "#shorts #mythology #rahu #ketu #hindi"
-        ),
-        "tags": ["shorts", "mythology", "rahu ketu", "hindi story"],
-        "scenes": [
-            (
-                "hook",
-                "राहु और केतु दो नहीं है, एक हैं। एक दानव जिसने अमृत पिया और दो टुकड़ों में अमर हो गया।",
-                "राहु और केतु — दो नहीं, एक ही कथा",
-                (28, 16, 12),
-                (235, 165, 65),
-            ),
-            (
-                "manthan",
-                "नाम था स्वरभानु। समुद्र मंथन में दानवों ने भी वासुकी को खींचा था, पर अमृत निकलते ही मोहिनी रूप में विष्णु केवल देवताओं को अमृत पिलाने लगे।",
-                "समुद्र मंथन और अमृत की चाल",
-                (22, 20, 38),
-                (245, 190, 95),
-            ),
-            (
-                "chakra",
-                "स्वरभानु देवता का रूप धरकर सूर्य और चंद्र के बीच जा बैठा। पर सूर्य और चंद्र ने पहचान लिया, और उसी क्षण सुदर्शन चक्र चला—गर्दन कट गई, पर अमृत अंदर जा चुका था।",
-                "सूर्य-चंद्र की पहचान और सुदर्शन चक्र",
-                (45, 14, 18),
-                (255, 120, 80),
-            ),
-            (
-                "eclipse",
-                "सिर अमर होकर राहु बना और धड़ केतु। तभी से राहु उन दोनों के पीछे है; सूरज और चांद को निगलता है, पर धड़ न होने से रोशनी फिर बाहर आ जाती है—यही ग्रहण है।",
-                "क्यों लगता है सूर्य और चंद्र ग्रहण?",
-                (15, 22, 42),
-                (130, 195, 255),
-            ),
-            (
-                "meaning",
-                "राहु बिना देह का सिर है—एक भूख जो कभी नहीं भरती। केतु बिना सिर की देह है—वैराग्य। दोनों हम सबके भीतर हैं। ऐसी ही कहानियों के लिए चैनल को फॉलो करें।",
-                "राहु की भूख और केतु का वैराग्य",
-                (24, 24, 28),
-                (240, 200, 110),
-            ),
-        ],
-    },
-    {
-        "topic": "कर्ण और कवच कुंडल",
-        "title": "दानवीर कर्ण ने क्यों दिया अपना कवच-कुंडल? | महाभारत की कथा",
-        "description": (
-            "इंद्र जानते थे कि कवच-कुंडल के साथ कर्ण अजेय है। फिर भी कर्ण ने अपने प्राणों से बढ़कर वचन निभाया।\n\n"
-            "#shorts #mahabharat #karn #hindi"
-        ),
-        "tags": ["shorts", "mahabharat", "karn", "hindi story"],
-        "scenes": [
-            (
-                "hook",
-                "जिस कवच और कुंडल ने कर्ण को अजेय बनाया, उसी को उसने हंसते-हंसते दान कर दिया।",
-                "अजेय कवच-कुंडल का रहस्य",
-                (34, 18, 12),
-                (245, 175, 70),
-            ),
-            (
-                "gift",
-                "सूर्यपुत्र कर्ण जन्म से ही दिव्य कवच और कुंडल के साथ जन्मे थे। जब तक ये शरीर पर थे, कोई योद्धा उन्हें हरा नहीं सकता था।",
-                "जन्मजात दिव्य कवच",
-                (20, 26, 40),
-                (250, 205, 105),
-            ),
-            (
-                "test",
-                "युद्ध से पहले इंद्र ब्राह्मण के रूप में आए और दान मांग लिया। कर्ण जानते थे कि यह छल है, फिर भी याचक को खाली हाथ लौटाना उन्हें स्वीकार नहीं था।",
-                "वचन और दान का धर्म",
-                (42, 16, 20),
-                (255, 140, 95),
-            ),
-            (
-                "lesson",
-                "कर्ण ने कवच-कुंडल काटकर दे दिए और बदले में अमोघ शक्ति ली। सच्चा पराक्रम केवल शस्त्र में नहीं, वचन निभाने में भी होता है।",
-                "सच्चे पराक्रम की सीख",
-                (18, 22, 34),
-                (160, 215, 255),
-            ),
-        ],
-    },
+THEMES = [
+    [(18, 8, 36), (72, 24, 96), (255, 165, 60), (10, 5, 20)],
+    [(8, 18, 38), (22, 68, 118), (80, 220, 255), (5, 10, 22)],
+    [(38, 10, 14), (115, 25, 35), (255, 110, 75), (14, 4, 6)],
+    [(10, 28, 22), (24, 88, 68), (110, 255, 180), (4, 14, 10)],
+    [(32, 20, 8), (105, 62, 18), (255, 215, 110), (14, 8, 3)],
 ]
 
 
-def fetch_trends(geo="IN", limit=1):
-    try:
-        xml_data = urllib.request.urlopen(
-            f"https://trends.google.com/trending/rss?geo={geo}", timeout=10
-        ).read()
-        items = ET.fromstring(xml_data).findall(".//item")[:limit]
-        out = []
-        for it in items:
-            t = (it.find("title").text or "Trend").strip()
-            out.append({"topic": t})
-        return out
-    except Exception:
-        return []
-
-
-def load_credentials():
-    client_id = os.environ.get("YT_CLIENT_ID", "").strip()
-    client_secret = os.environ.get("YT_CLIENT_SECRET", "").strip()
-    refresh_token = os.environ.get("YT_REFRESH_TOKEN", "").strip()
-
-    if not (client_id and client_secret and refresh_token):
-        raise RuntimeError(
-            "YT_CLIENT_ID, YT_CLIENT_SECRET, ya YT_REFRESH_TOKEN missing hai."
-        )
-
-    creds = Credentials(
-        token=None,
-        refresh_token=refresh_token,
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=client_id,
-        client_secret=client_secret,
-        scopes=["https://www.googleapis.com/auth/youtube.upload"],
-    )
-
-    if not creds.token or getattr(creds, "expired", False):
-        creds.refresh(Request())
-
-    return creds
-
-
-def ensure_hindi_font(cache_path="/tmp/NotoSansDevanagari-Bold.ttf"):
-    if os.path.exists(cache_path) and os.path.getsize(cache_path) > 10000:
-        return cache_path
-    urls = [
-        "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth%2Cwght%5D.ttf",
-        "https://github.com/google/fonts/raw/main/ofl/hind/Hind-Bold.ttf",
+# ==================== 1. STORY GENERATION ====================
+def generate_story() -> tuple[str, str]:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    topics = [
+        "कलयुग का अंतिम युद्ध और भगवान कल्कि का आगमन",
+        "एक भूतिया हवेली का रहस्य जहाँ रात 12 बजे घंटी बजती है",
+        "अश्वत्थामा का शाप और आज भी जीवित होने का सच",
+        "समुद्र मंथन से निकला सबसे खतरनाक रहस्य",
+        "एक रहस्यमयी मंदिर जिसके दरवाज़े के पीछे समय रुक जाता है",
     ]
-    for url in urls:
+    topic = random.choice(topics)
+
+    if api_key:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            data = urllib.request.urlopen(req, timeout=15).read()
-            if len(data) > 10000:
-                with open(cache_path, "wb") as f:
-                    f.write(data)
-                return cache_path
-        except Exception:
-            continue
-    return None
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                f"Write a gripping, fast-paced Hindi YouTube Shorts narration script on: '{topic}'. "
+                "Length must be around 95 to 110 Hindi words so it takes ~38-40 seconds to speak. "
+                "Start with a shocking 1-line hook. Use short punchy sentences separated by '।' (purna viram). "
+                "Do NOT include scene directions, emojis, asterisks, or titles—only pure spoken Hindi narration."
+            )
+            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+            text = re.sub(r"[*#\[\]()]", "", resp.text or "").strip()
+            if len(text.split()) >= 40:
+                title = f"{topic[:60]} #shorts #hindistories #facts"
+                return title, text
+        except Exception as e:
+            print("Gemini fallback triggered:", e)
+
+    fallback_story = (
+        "क्या आप जानते हैं कि भारत के एक प्राचीन मंदिर के नीचे आज भी एक ऐसा दरवाज़ा बंद है जिसे कोई नहीं खोल पाया। "
+        "कहा जाता है कि सदियों पहले ऋषियों ने वहां असीम ऊर्जा को कैद किया था। "
+        "जब भी किसी ने उस द्वार के पास जाने की कोशिश की तो अचानक तेज़ हवाएं चलने लगीं और मशालें बुझ गईं। "
+        "वैज्ञानिकों के आधुनिक उपकरण भी उस दीवार के पार कुछ भी स्कैन करने में नाकाम रहे। "
+        "मान्यता है कि जब समय का चक्र पूरा होगा तब यह द्वार खुद खुलेगा और दुनिया का सबसे बड़ा रहस्य सामने आएगा।"
+    )
+    return "इस रहस्यमयी दरवाज़े के पीछे क्या छिपा है? #shorts #mystery", fallback_story
 
 
-def pick_font(size, font_file=None):
-    if font_file and os.path.exists(font_file):
-        try:
-            return ImageFont.truetype(font_file, size=size)
-        except Exception:
-            pass
-    for p in [
+# ==================== 2. VOICEOVER (EDGE-TTS) ====================
+async def _tts_async(text: str, out_mp3: str):
+    communicate = edge_tts.Communicate(text, VOICE, rate="+12%")
+    await communicate.save(out_mp3)
+
+
+def generate_voiceover(text: str, out_mp3: str = "voice.mp3") -> str:
+    asyncio.run(_tts_async(text, out_mp3))
+    return out_mp3
+
+
+# ==================== 3. 80-SHOT 2D DYNAMIC ENGINE ====================
+def _load_font(size: int):
+    for path in [
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     ]:
-        if os.path.exists(p):
-            try:
-                return ImageFont.truetype(p, size=size)
-            except Exception:
-                pass
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
     return ImageFont.load_default()
 
 
-def wrap_text(draw, text, font, max_width):
-    words = text.split()
-    lines = []
-    cur = ""
+def _draw_2d_shot(shot_idx: int, caption: str) -> Image.Image:
+    rng = random.Random(shot_idx * 7919 + sum(ord(c) for c in caption))
+    top_col, bot_col, accent_col, fg_col = THEMES[(shot_idx // 4) % len(THEMES)]
+
+    cw, ch = int(W * 1.3), int(H * 1.3)
+    y_grad = np.linspace(0, 1, ch)[:, None]
+    c_top = np.array(top_col, dtype=np.float32)
+    c_bot = np.array(bot_col, dtype=np.float32)
+    bg_arr = np.clip(c_top * (1 - y_grad[..., None]) + c_bot * y_grad[..., None], 0, 255).astype(np.uint8)
+
+    img = Image.fromarray(bg_arr, mode="RGB")
+    draw = ImageDraw.Draw(img, "RGBA")
+    shot_type = shot_idx % 5
+
+    # Sun / Moon / Portal
+    orb_x = int(cw * rng.uniform(0.22, 0.78))
+    orb_y = int(ch * rng.uniform(0.18, 0.44))
+    orb_r = rng.randint(150, 340) if shot_type in (0, 2, 4) else rng.randint(75, 165)
+    for step in range(5, 0, -1):
+        r = int(orb_r * (1 + step * 0.28))
+        draw.ellipse([orb_x - r, orb_y - r, orb_x + r, orb_y + r], fill=(*accent_col, int(30 / step)))
+    draw.ellipse([orb_x - orb_r, orb_y - orb_r, orb_x + orb_r, orb_y + orb_r], fill=(*accent_col, 160))
+
+    # Volumetric Light Rays
+    for _ in range(10 if shot_type in (1, 3) else 5):
+        ang = rng.uniform(-1.15, 1.15) - math.pi / 2
+        length = rng.randint(1000, 2100)
+        x2 = orb_x + int(math.cos(ang) * length)
+        y2 = orb_y + int(math.sin(ang) * length)
+        draw.line([(orb_x, orb_y), (x2, y2)], fill=(*accent_col, rng.randint(25, 75)), width=rng.randint(18, 75))
+
+    # Parallax Hills / Temple Horizon
+    mid_col = tuple(max(0, int(v * 0.45)) for v in bot_col)
+    horizon_y = int(ch * rng.uniform(0.54, 0.72))
+    poly_mid = [(0, ch), (0, horizon_y)]
+    for s in range(1, 9):
+        poly_mid.append((int((cw / 8) * s), horizon_y + rng.randint(-150, 120)))
+    poly_mid.append((cw, ch))
+    draw.polygon(poly_mid, fill=(*mid_col, 240))
+
+    # Foreground 2D Character / Pillars / Action Slash
+    fg_y = int(ch * 0.78)
+    if shot_type in (0, 2):
+        hx = int(cw * rng.uniform(0.36, 0.64))
+        hy = fg_y - rng.randint(40, 130)
+        draw.polygon([(hx, hy - 145), (hx - 80, hy + 135), (hx + 90, hy + 135)], fill=(*fg_col, 255))
+        draw.ellipse([hx - 30, hy - 200, hx + 30, hy - 140], fill=(*fg_col, 255))
+        draw.arc([hx - 32, hy - 202, hx + 32, hy - 138], start=200, end=340, fill=(*accent_col, 230), width=5)
+    elif shot_type in (1, 4):
+        pw = rng.randint(110, 195)
+        draw.rectangle([0, 0, pw, ch], fill=(*fg_col, 250))
+        draw.rectangle([cw - pw, 0, cw, ch], fill=(*fg_col, 250))
+        draw.rectangle([pw, 0, pw + 8, ch], fill=(*accent_col, 150))
+        draw.rectangle([cw - pw - 8, 0, cw - pw, ch], fill=(*accent_col, 150))
+    else:
+        for k in range(3):
+            y_off = k * 48
+            draw.line(
+                [(0, int(ch * 0.65) + y_off), (cw, int(ch * 0.34) + y_off)],
+                fill=(*accent_col, 190 - k * 45),
+                width=18 - k * 4,
+            )
+
+    draw.rectangle([0, fg_y, cw, ch], fill=(*fg_col, 255))
+
+    # Embers / Sparks
+    for _ in range(60):
+        px = rng.randint(0, cw)
+        py = rng.randint(0, ch)
+        pr = rng.randint(3, 10)
+        draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*accent_col, rng.randint(95, 225)))
+
+    return img.filter(ImageFilter.GaussianBlur(radius=0.7))
+
+
+def _overlay_caption(frame_arr: np.ndarray, caption: str) -> np.ndarray:
+    if not caption:
+        return frame_arr
+    img = Image.fromarray(frame_arr)
+    draw = ImageDraw.Draw(img, "RGBA")
+    font = _load_font(54)
+
+    words = caption.split()
+    lines, cur = [], ""
     for w in words:
-        test = f"{cur} {w}".strip()
-        bbox = draw.textbbox((0, 0), test, font=font)
-        if bbox[2] - bbox[0] <= max_width:
+        test = (cur + " " + w).strip()
+        if len(test) <= 24:
             cur = test
         else:
             if cur:
@@ -195,215 +188,29 @@ def wrap_text(draw, text, font, max_width):
             cur = w
     if cur:
         lines.append(cur)
-    return lines
+    lines = lines[:2]
 
-
-def render_scene_image(heading, narration, bg_rgb, accent_rgb, out_path, index, font_file=None):
-    w, h = 1080, 1920
-    img = Image.new("RGB", (w, h), bg_rgb)
-    draw = ImageDraw.Draw(img)
-
-    for y in range(h):
-        ratio = y / h
-        r = max(0, min(255, int(bg_rgb[0] * (1 - 0.35 * ratio))))
-        g = max(0, min(255, int(bg_rgb[1] * (1 - 0.35 * ratio))))
-        b = max(0, min(255, int(bg_rgb[2] * (1 - 0.35 * ratio))))
-        draw.line([(0, y), (w, y)], fill=(r, g, b))
-
-    cx, cy = w // 2, 660
-    for rad, alpha_mix in [(260, 0.14), (205, 0.25), (155, 0.4)]:
-        ring_col = tuple(
-            max(0, min(255, int(bg_rgb[i] * (1 - alpha_mix) + accent_rgb[i] * alpha_mix)))
-            for i in range(3)
-        )
-        draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=ring_col, width=4)
-
-    draw.rectangle([90, 220, w - 90, 230], fill=accent_rgb)
-
-    title_font = pick_font(56, font_file)
-    body_font = pick_font(44, font_file)
-    badge_font = pick_font(32, font_file)
-
-    badge_text = f"भाग {index + 1}"
-    b_box = draw.textbbox((0, 0), badge_text, font=badge_font)
-    bw = b_box[2] - b_box[0] + 44
+    box_h = 74 * len(lines) + 38
+    y_start = int(H * 0.74)
     draw.rounded_rectangle(
-        [(w - bw) // 2, 265, (w + bw) // 2, 325],
-        radius=28,
-        fill=accent_rgb,
-    )
-    draw.text(
-        ((w - (b_box[2] - b_box[0])) // 2, 273),
-        badge_text,
-        font=badge_font,
-        fill=(15, 15, 18),
+        [65, y_start, W - 65, y_start + box_h],
+        radius=24,
+        fill=(8, 8, 16, 180),
+        outline=(255, 190, 80, 220),
+        width=3,
     )
 
-    heading_lines = wrap_text(draw, heading, title_font, w - 160)
-    hy = 1020
-    for line in heading_lines:
-        box = draw.textbbox((0, 0), line, font=title_font)
-        lw = box[2] - box[0]
-        draw.text(((w - lw) // 2 + 2, hy + 2), line, font=title_font, fill=(0, 0, 0))
-        draw.text(((w - lw) // 2, hy), line, font=title_font, fill=accent_rgb)
-        hy += (box[3] - box[1]) + 16
+    for idx, line in enumerate(lines):
+        bbox = draw.textbbox((0, 0), line, font=font)
+        tw = bbox[2] - bbox[0]
+        tx = (W - tw) // 2
+        ty = y_start + 16 + idx * 72
+        draw.text((tx + 3, ty + 3), line, font=font, fill=(0, 0, 0, 235))
+        draw.text((tx, ty), line, font=font, fill=(255, 255, 255, 255))
 
-    body_lines = wrap_text(draw, narration, body_font, w - 160)
-    by = hy + 50
-    for line in body_lines:
-        box = draw.textbbox((0, 0), line, font=body_font)
-        lw = box[2] - box[0]
-        draw.text(((w - lw) // 2 + 2, by + 2), line, font=body_font, fill=(0, 0, 0))
-        draw.text(((w - lw) // 2, by), line, font=body_font, fill=(245, 245, 245))
-        by += (box[3] - box[1]) + 18
-
-    img.save(out_path)
+    return np.array(img)
 
 
-async def synth_voice(text, mp3_path, voice="hi-IN-MadhurNeural"):
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate="-4%")
-    await communicate.save(mp3_path)
-
-
-def get_audio_duration(mp3_path):
-    cmd = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        mp3_path,
-    ]
-    out = subprocess.check_output(cmd, text=True).strip()
-    return max(2.5, float(out))
-
-
-def build_story_short(story, d="output"):
-    os.makedirs(d, exist_ok=True)
-    font_file = ensure_hindi_font()
-    clip_paths = []
-
-    for idx, (_kind, narration, heading, bg_rgb, accent_rgb) in enumerate(story["scenes"]):
-        img_path = os.path.join(d, f"scene_{idx}.png")
-        aud_path = os.path.join(d, f"scene_{idx}.mp3")
-        clip_path = os.path.join(d, f"scene_{idx}.mp4")
-
-        render_scene_image(heading, narration, bg_rgb, accent_rgb, img_path, idx, font_file)
-        asyncio.run(synth_voice(narration, aud_path))
-        dur = get_audio_duration(aud_path)
-        frames = max(60, int(dur * 30))
-
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-loop",
-            "1",
-            "-i",
-            img_path,
-            "-i",
-            aud_path,
-            "-vf",
-            f"zoompan=z='min(zoom+0.0008,1.08)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=30,format=yuv420p",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-t",
-            f"{dur:.2f}",
-            "-shortest",
-            clip_path,
-        ]
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        clip_paths.append(clip_path)
-
-    concat_list = os.path.join(d, "clips.txt")
-    with open(concat_list, "w", encoding="utf-8") as f:
-        for p in clip_paths:
-            f.write(f"file '{os.path.abspath(p)}'\n")
-
-    final_vid = os.path.join(d, "trend_short_final.mp4")
-    thumb_path = os.path.join(d, "thumbnail.png")
-
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            concat_list,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-c:a",
-            "aac",
-            final_vid,
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=True,
-    )
-
-    first_img = os.path.join(d, "scene_0.png")
-    if os.path.exists(first_img):
-        Image.open(first_img).save(thumb_path)
-
-    return final_vid, thumb_path
-
-
-def auto_upload_final(vid_path, thumb_path, story, privacy="private"):
-    creds = load_credentials()
-    yt = build("youtube", "v3", credentials=creds)
-
-    body = {
-        "snippet": {
-            "title": story["title"][:95],
-            "description": story["description"],
-            "tags": story["tags"],
-        },
-        "status": {"privacyStatus": privacy},
-    }
-    res = (
-        yt.videos()
-        .insert(
-            part="snippet,status",
-            body=body,
-            media_body=MediaFileUpload(vid_path, chunksize=-1, resumable=True),
-        )
-        .execute()
-    )
-    if thumb_path and os.path.exists(thumb_path):
-        yt.thumbnails().set(
-            videoId=res["id"],
-            media_body=MediaFileUpload(thumb_path, mimetype="image/png"),
-        ).execute()
-    print("Uploaded Short ID:", res["id"])
-
-
-def run_loop(geo="IN", privacy="private", d="output"):
-    fetch_trends(geo=geo, limit=1)
-    day_num = int(subprocess.check_output(["date", "+%j"], text=True).strip() or "1")
-    story = STORIES[day_num % len(STORIES)]
-
-    with open(os.path.join(d if os.path.exists(d) else ".", "story_script.json"), "w", encoding="utf-8") as f:
-        json.dump(story, f, ensure_ascii=False, indent=2)
-
-    vid_path, thumb_path = build_story_short(story, d=d)
-    auto_upload_final(vid_path, thumb_path, story, privacy=privacy)
-    print("Story Short uploaded:", story["topic"])
-
-
-if __name__ == "__main__":
-    run_loop(
-        geo=os.environ.get("TREND_GEO", "IN"),
-        privacy=os.environ.get("YT_PRIVACY", "private"),
-    )
+def _build_microshot_clip(shot_idx: int, caption: str) -> ImageClip:
+    base_img = _draw_2d_shot(shot_idx
+        
