@@ -357,5 +357,62 @@ def make_shot_clip(shot_idx, caption, base_img=None):
 
     def render_t(t):
         p = min(1.0, max(0.0, t / SHOT_DURATION))
-        ease = 1.0 - (
+        ease = 1.0 - (1.0 - p) ** 2
+        z = z0 + (z1 - z0) * ease
+        cx = int(bw * (px0 + (px1 - px0) * ease))
+        cy = int(bh * (py0 + (py1 - py0) * ease))
+
+        cw = min(bw, int(FRAME_W / z))
+        ch = min(bh, int(FRAME_H / z))
+        x1 = max(0, min(bw - cw, cx - cw // 2))
+        y1 = max(0, min(bh - ch, cy - ch // 2))
+
+        cropped = base.crop((x1, y1, x1 + cw, y1 + ch)).resize(
+            (FRAME_W, FRAME_H),
+            Image.Resampling.BILINEAR,
+        )
+        arr = np.array(cropped)
+        if shot_idx % 4 == 0 and t < 0.06:
+            arr = np.clip(arr.astype(np.int16) + 55, 0, 255).astype(np.uint8)
+        return add_caption(arr, caption)
+
+    return VideoClip(render_t, duration=SHOT_DURATION).set_fps(FPS)
+
+
+def make_video(story, audio_path, out_path="video_1.mp4", client=None, topic=""):
+    sents = [s.strip() for s in re.split(r"[।.!?]+", story) if s.strip()] or [story]
+    scene_bases = generate_scene_images(client, topic or FALLBACK_TITLE, sents)
+
+    clips = []
+    for i in range(TOTAL_SHOTS):
+        idx = min(len(sents) - 1, int((i / TOTAL_SHOTS) * len(sents)))
+        base_img = scene_bases[i % len(scene_bases)] if scene_bases else None
+        clips.append(make_shot_clip(i, sents[idx], base_img=base_img))
+
+    vid = concatenate_videoclips(clips, method="compose")
+    aud = None
+    if audio_path and os.path.exists(audio_path):
+        aud = AudioFileClip(audio_path)
+        if aud.duration > TARGET_DURATION:
+            aud = aud.subclip(0, TARGET_DURATION)
+        vid = vid.set_audio(aud)
+
+    vid.write_videofile(
+        out_path,
+        fps=FPS,
+        codec="libx264",
+        audio_codec="aac",
+        preset="ultrafast",
+        threads=4,
+        logger=None,
+    )
+    if aud is not None:
+        aud.close()
+    vid.close()
+    for c in clips:
+        c.close()
+    return out_path
+
+
+def push_to_youtube(video_
         
