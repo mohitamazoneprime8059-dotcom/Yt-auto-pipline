@@ -1,4 +1,5 @@
 import asyncio
+import io
 import math
 import os
 import random
@@ -68,45 +69,124 @@ MOTIONS = [
     (1.15, 1.19, 0.58, 0.42, 0.53, 0.47),
 ]
 
+STYLE_ANCHOR = (
+    "hand-painted 2D cinematic illustration, rich gouache and ink brushwork, "
+    "consistent expressive character design, dramatic volumetric lighting, deep atmospheric depth, "
+    "vertical 9:16 composition, no text, no watermarks, no 3D render"
+)
 
-def get_story():
+
+def _get_genai_client():
     key = os.environ.get("GEMINI_API_KEY", "").strip()
-    topic = random.choice(TOPICS)
     if not key:
-        return FALLBACK_TITLE, FALLBACK_STORY
+        return None
     try:
+        return genai.Client(api_key=key)
+    except Exception as e:
+        print("GenAI client init fallback:", e)
+        return None
+
+
+def get_story(client=None):
+    if client is None:
+        client = _get_genai_client()
+    topic = random.choice(TOPICS)
+    if client is None:
+        return FALLBACK_TITLE, FALLBACK_STORY, topic
+    try:
+        ideas_res = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=(
+                "Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. "
+                "Only plain topic titles, one per line, no numbers, no bullets."
+            ),
+        )
+        ideas = [
+            re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
+            for line in (ideas_res.text or "").splitlines()
+            if len(line.strip()) > 5
+        ]
+        if ideas:
+            topic = random.choice(ideas)
+
         prompt = (
             f"Write a gripping 100-word Hindi YouTube Shorts narration on '{topic}' "
             "with short sentences ending in '।'. No emojis, no markdown, no scene notes."
         )
-        client = genai.Client(api_key=key)
         res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
         txt = re.sub(r"[*#\[\]()]", "", res.text or "").strip()
         if len(txt.split()) >= 40:
-            return f"{topic[:55]} #shorts #hindistory", txt
+            return f"{topic[:55]} #shorts #hindistory", txt, topic
     except Exception as e:
         print("Gemini fallback:", e)
-    return FALLBACK_TITLE, FALLBACK_STORY
+    return FALLBACK_TITLE, FALLBACK_STORY, topic
 
 
-async def save_tts(text, out_file):
-    comm = edge_tts.Communicate(text, VOICE_NAME, rate="+12%")
-    await comm.save(out_file)
+def _enrich_scene_prompt(raw_prompt, topic, sentence, shot_idx):
+    angles = [
+        "wide establishing shot",
+        "medium dramatic shot",
+        "low-angle heroic shot",
+        "over-the-shoulder mystery shot",
+        "close-up emotional shot",
+        "high-angle sweeping shot",
+    ]
+    lights = [
+        "golden rim light with deep shadow contrast",
+        "moonlit mist with glowing ember highlights",
+        "dramatic storm light with divine rays",
+        "warm lantern glow inside dark ancient architecture",
+    ]
+    angle = angles[shot_idx % len(angles)]
+    light = lights[shot_idx % len(lights)]
+    base = raw_prompt.strip().rstrip(".")
+    return (
+        f"{angle} of {base}. Scene action for line: '{sentence}' in story '{topic}'. "
+        f"Lighting: {light}. Style: {STYLE_ANCHOR}."
+    )
 
 
-def make_voice(text, out_file="voice.mp3"):
-    asyncio.run(save_tts(text, out_file))
-    return out_file
+def generate_scene_prompts(client, topic, sentences):
+    count = min(6, max(4, len(sentences)))
+    selected = sentences[:count]
+    raw_prompts = []
 
+    if client is not None:
+        try:
+            res = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=(
+                    f"Topic: {topic}\n"
+                    f"Lines: {selected}\n"
+                    f"Write {count} detailed visual 2D scene prompts in English.\n"
+                    "Each prompt must describe: character appearance/clothing/expression, "
+                    "background setting (ancient temple, house, misty valley, glowing portal, etc.), "
+                    "and dramatic atmosphere. Keep character consistency across shots. "
+                    "Output only one prompt per line, no numbers, no bullets."
+                ),
+            )
+            raw_prompts = [
+                re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
+                for line in (res.text or "").splitlines()
+                if len(line.strip()) > 15
+            ]
+        except Exception as e:
+            print("Scene prompt fallback:", e)
 
-def get_font(size):
-    for p in [
-        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ]:
-        if os.path.exists(p):
-            return ImageFont.truetype(p, size)
-    return ImageFont.load_default()
+    if len(raw_prompts) < count:
+        raw_prompts = [
+            f"Expressive main character in scene for '{s}' around '{topic}', "
+            "detailed attire, dramatic surroundings, flying dust and atmospheric light"
+            for s in selected
+        ]
+
+    enriched = [
+        _enrich_scene_prompt(raw_prompts[i], topic, selected[i], i)
+        for i in range(count)
+    ]
+    for idx, ep in enumerate(enriched):
+        print(f"Scene {idx + 1} Prompt: {ep}")
+    return enriched
 
 
 def build_base_shot(shot_idx, caption):
@@ -174,6 +254,61 @@ def build_base_shot(shot_idx, caption):
     return img.filter(ImageFilter.GaussianBlur(0.7))
 
 
+def generate_scene_images(client, topic, sentences):
+    prompts = generate_scene_prompts(client, topic, sentences)
+    cw = int(FRAME_W * 1.3)
+    ch = int(FRAME_H * 1.3)
+    scene_bases = []
+
+    for idx, prompt in enumerate(prompts):
+        img = None
+        if client is not None:
+            for model_name in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
+                try:
+                    res = client.models.generate_images(
+                        model=model_name,
+                        prompt=prompt,
+                        config={"number_of_images": 1, "aspect_ratio": "9:16"},
+                    )
+                    if res.generated_images:
+                        raw_bytes = res.generated_images[0].image.image_bytes
+                        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB").resize(
+                            (cw, ch),
+                            Image.Resampling.LANCZOS,
+                        )
+                        print(f"Scene {idx + 1}: AI image generated via {model_name}")
+                        break
+                except Exception as e:
+                    print(f"Scene {idx + 1} ({model_name}) fallback:", e)
+
+        if img is None:
+            print(f"Scene {idx + 1}: Using safe base shot fallback")
+            img = build_base_shot(idx, prompt)
+        scene_bases.append(img)
+
+    return scene_bases
+
+
+async def save_tts(text, out_file):
+    comm = edge_tts.Communicate(text, VOICE_NAME, rate="+12%")
+    await comm.save(out_file)
+
+
+def make_voice(text, out_file="voice.mp3"):
+    asyncio.run(save_tts(text, out_file))
+    return out_file
+
+
+def get_font(size):
+    for p in [
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]:
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
+
 def add_caption(frame_arr, caption):
     if not caption:
         return frame_arr
@@ -215,8 +350,8 @@ def add_caption(frame_arr, caption):
     return np.array(img)
 
 
-def make_shot_clip(shot_idx, caption):
-    base = build_base_shot(shot_idx, caption)
+def make_shot_clip(shot_idx, caption, base_img=None):
+    base = base_img if base_img is not None else build_base_shot(shot_idx, caption)
     bw, bh = base.size
     z0, z1, px0, px1, py0, py1 = MOTIONS[shot_idx % len(MOTIONS)]
 
@@ -244,12 +379,15 @@ def make_shot_clip(shot_idx, caption):
     return VideoClip(render_t, duration=SHOT_DURATION).set_fps(FPS)
 
 
-def make_video(story, audio_path, out_path="video_1.mp4"):
+def make_video(story, audio_path, out_path="video_1.mp4", client=None, topic=""):
     sents = [s.strip() for s in re.split(r"[।.!?]+", story) if s.strip()] or [story]
+    scene_bases = generate_scene_images(client, topic or FALLBACK_TITLE, sents)
+
     clips = []
     for i in range(TOTAL_SHOTS):
         idx = min(len(sents) - 1, int((i / TOTAL_SHOTS) * len(sents)))
-        clips.append(make_shot_clip(i, sents[idx]))
+        base_img = scene_bases[i % len(scene_bases)] if scene_bases else None
+        clips.append(make_shot_clip(i, sents[idx], base_img=base_img))
 
     vid = concatenate_videoclips(clips, method="compose")
     aud = None
@@ -310,13 +448,13 @@ def push_to_youtube(video_path, title, description):
 
 
 def main():
-    title, story = get_story()
+    client = _get_genai_client()
+    title, story, topic = get_story(client)
     print("Title:", title)
     audio_path = make_voice(story, "voice.mp3")
-    video_path = make_video(story, audio_path, "video_1.mp4")
+    video_path = make_video(story, audio_path, "video_1.mp4", client=client, topic=topic)
     push_to_youtube(video_path, title, story)
 
 
 if __name__ == "__main__":
     main()
-                   
