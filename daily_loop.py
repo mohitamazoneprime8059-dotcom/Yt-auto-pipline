@@ -304,4 +304,19 @@ def push_to_youtube(video_path, title, description):
     media = MediaFileUpload(video_path, chunksize=-1, resumable=True, mimetype="video/mp4")
     req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
     resp = None
-    while
+    while resp is None:
+        _, resp = req.next_chunk()
+    print("Uploaded Video ID:", resp.get("id"))
+
+
+def main():
+    title, story = get_story()
+    print("Title:", title)
+    audio_path = make_voice(story, "voice.mp3")
+    video_path = make_video(story, audio_path, "video_1.mp4")
+    push_to_youtube(video_path, title, story)
+
+
+if __name__ == "__main__":
+    main()
+                   
