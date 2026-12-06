@@ -25,7 +25,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-from moviepy.editor import AudioFileClip, ImageClip, concatenate_videoclips
+from moviepy.editor import AudioFileClip, VideoClip, concatenate_videoclips
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 TARGET_DURATION = 40.0
@@ -241,7 +241,7 @@ def make_shot_clip(shot_idx, caption):
             arr = np.clip(arr.astype(np.int16) + 55, 0, 255).astype(np.uint8)
         return add_caption(arr, caption)
 
-    return ImageClip(render_t, duration=SHOT_DURATION).set_fps(FPS)
+    return VideoClip(render_t, duration=SHOT_DURATION).set_fps(FPS)
 
 
 def make_video(story, audio_path, out_path="video_1.mp4"):
@@ -304,19 +304,4 @@ def push_to_youtube(video_path, title, description):
     media = MediaFileUpload(video_path, chunksize=-1, resumable=True, mimetype="video/mp4")
     req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
     resp = None
-    while resp is None:
-        _, resp = req.next_chunk()
-    print("Uploaded Video ID:", resp.get("id"))
-
-
-def main():
-    title, story = get_story()
-    print("Title:", title)
-    audio_path = make_voice(story, "voice.mp3")
-    video_path = make_video(story, audio_path, "video_1.mp4")
-    push_to_youtube(video_path, title, story)
-
-
-if __name__ == "__main__":
-    main()
-        
+    while
