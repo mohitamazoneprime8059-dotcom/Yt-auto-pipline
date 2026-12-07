@@ -49,10 +49,7 @@ FPS = 24
 FRAME_W = 1080
 FRAME_H = 1920
 
-VOICES = [
-    "hi-IN-MadhurNeural",
-    "hi-IN-SwaraNeural",
-]
+VOICES = ["hi-IN-MadhurNeural", "hi-IN-SwaraNeural"]
 
 THEMES = [
     [(18, 8, 36), (72, 24, 96), (255, 165, 60), (10, 5, 20)],
@@ -92,16 +89,8 @@ MOTIONS = [
 ]
 
 STYLE_ANCHORS = [
-    (
-        "hand-painted 2D cinematic illustration, rich gouache and ink brushwork, "
-        "consistent expressive character design, dramatic volumetric lighting, deep atmospheric depth, "
-        "vertical 9:16 composition, no text, no watermarks, no 3D render"
-    ),
-    (
-        "cinematic 2D mythic concept art, expressive characters and atmospheric temples, "
-        "warm golden and deep shadow contrast, rich painterly textures, "
-        "vertical 9:16 composition, no text, no watermarks, no 3D render"
-    ),
+    "hand-painted 2D cinematic illustration, rich gouache and ink brushwork, consistent expressive character design, dramatic volumetric lighting, deep atmospheric depth, vertical 9:16 composition, no text, no watermarks, no 3D render",
+    "cinematic 2D mythic concept art, expressive characters and atmospheric temples, warm golden and deep shadow contrast, rich painterly textures, vertical 9:16 composition, no text, no watermarks, no 3D render",
 ]
 
 
@@ -126,10 +115,7 @@ def get_story(client=None):
     try:
         ideas_res = client.models.generate_content(
             model="gemini-2.5-flash",
-            contents=(
-                "Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. "
-                "Only plain topic titles, one per line, no numbers, no bullets."
-            ),
+            contents="Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. Only plain topic titles, one per line, no numbers, no bullets.",
         )
         ideas = [
             re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
@@ -138,11 +124,7 @@ def get_story(client=None):
         ]
         if ideas:
             topic = random.choice(ideas)
-
-        prompt = (
-            f"Write a gripping 100-word Hindi YouTube Shorts narration on '{topic}' "
-            "with short sentences ending in '।'. No emojis, no markdown, no scene notes."
-        )
+        prompt = f"Write a gripping 100-word Hindi YouTube Shorts narration on '{topic}' with short sentences ending in '।'. No emojis, no markdown, no scene notes."
         res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
         txt = re.sub(r"[*#\[\]()]", "", res.text or "").strip()
         if len(txt.split()) >= 40:
@@ -163,31 +145,22 @@ def _enrich_scene_prompt(raw_prompt, topic, sentence, shot_idx):
     light = lights[shot_idx % len(lights)]
     anchor = STYLE_ANCHORS[shot_idx % len(STYLE_ANCHORS)]
     base = raw_prompt.strip().rstrip(".")
-    return (
-        f"{angle} of {base}. Scene action for line: '{sentence}' in story '{topic}'. "
-        f"Lighting: {light}. Style: {anchor}."
-    )
+    return f"{angle} of {base}. Scene action for line: '{sentence}' in story '{topic}'. Lighting: {light}. Style: {anchor}."
 
 
 def generate_scene_prompts(client, topic, sentences):
     count = min(6, max(4, len(sentences)))
     selected = sentences[:count]
     raw_prompts = []
-
     if client is not None:
         try:
-            res = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=(
-                    f"Topic: {topic}\n"
-                    f"Lines: {selected}\n"
-                    f"Write {count} detailed visual 2D scene prompts in English.\n"
-                    "Each prompt must describe: character appearance/clothing/expression, "
-                    "background setting (ancient temple, house, misty valley, glowing portal, etc.), "
-                    "and dramatic atmosphere. Keep character consistency across shots. "
-                    "Output only one prompt per line, no numbers, no bullets."
-                ),
+            q = (
+                f"Topic: {topic}\nLines: {selected}\n"
+                f"Write {count} detailed visual 2D scene prompts in English. "
+                "Each prompt must describe character appearance/clothing/expression, background setting, and dramatic atmosphere. "
+                "Keep character consistency across shots. Output only one prompt per line, no numbers, no bullets."
             )
+            res = client.models.generate_content(model="gemini-2.5-flash", contents=q)
             raw_prompts = [
                 re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
                 for line in (res.text or "").splitlines()
@@ -195,18 +168,12 @@ def generate_scene_prompts(client, topic, sentences):
             ]
         except Exception as e:
             print("Scene prompt fallback:", e)
-
     if len(raw_prompts) < count:
         raw_prompts = [
-            f"Expressive main character in scene for '{s}' around '{topic}', "
-            "detailed attire, dramatic surroundings, flying dust and atmospheric light"
+            f"Expressive main character in scene for '{s}' around '{topic}', detailed attire, dramatic surroundings, flying dust and atmospheric light"
             for s in selected
         ]
-
-    enriched = [
-        _enrich_scene_prompt(raw_prompts[i], topic, selected[i], i)
-        for i in range(count)
-    ]
+    enriched = [_enrich_scene_prompt(raw_prompts[i], topic, selected[i], i) for i in range(count)]
     for idx, ep in enumerate(enriched):
         print(f"Scene {idx + 1} Prompt: {ep}")
     return enriched
@@ -235,10 +202,7 @@ def _polish_visual(img):
 def _fetch_pollinations_image(prompt, seed_val, cw, ch):
     short_prompt = urllib.parse.quote(prompt[:420])
     for model_tag in ["flux", "flux-realism", "turbo"]:
-        url = (
-            f"https://image.pollinations.ai/prompt/{short_prompt}"
-            f"?width=768&height=1344&seed={seed_val}&model={model_tag}&nologo=true"
-        )
+        url = f"https://image.pollinations.ai/prompt/{short_prompt}?width=768&height=1344&seed={seed_val}&model={model_tag}&nologo=true"
         for _ in range(2):
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -246,8 +210,7 @@ def _fetch_pollinations_image(prompt, seed_val, cw, ch):
                     raw = resp.read()
                 img = Image.open(io.BytesIO(raw)).convert("RGB")
                 if _is_valid_image(img):
-                    resized = img.resize((cw, ch), Image.Resampling.LANCZOS)
-                    return _polish_visual(resized)
+                    return _polish_visual(img.resize((cw, ch), Image.Resampling.LANCZOS))
             except Exception:
                 continue
     raise RuntimeError("Pollinations attempts failed")
@@ -257,39 +220,31 @@ def build_base_shot(shot_idx, caption):
     seed = shot_idx * 7919 + sum(ord(c) for c in caption)
     rng = random.Random(seed)
     top_c, bot_c, acc_c, fg_c = THEMES[(shot_idx // 4) % len(THEMES)]
-
     cw = int(FRAME_W * 1.3)
     ch = int(FRAME_H * 1.3)
     yg = np.linspace(0.0, 1.0, ch)[:, None]
     t_arr = np.array(top_c, dtype=np.float32)
     b_arr = np.array(bot_c, dtype=np.float32)
     bg = np.clip(t_arr * (1.0 - yg[..., None]) + b_arr * yg[..., None], 0, 255).astype(np.uint8)
-
     img = Image.fromarray(bg, mode="RGB")
     draw = ImageDraw.Draw(img, "RGBA")
     style = shot_idx % 5
-
     ox = int(cw * rng.uniform(0.22, 0.78))
     oy = int(ch * rng.uniform(0.18, 0.44))
     orad = rng.randint(150, 340) if style in (0, 2, 4) else rng.randint(75, 165)
-
     for k in range(5, 0, -1):
         r = int(orad * (1.0 + k * 0.28))
         draw.ellipse([ox - r, oy - r, ox + r, oy + r], fill=(*acc_c, int(30 / k)))
-
     draw.ellipse([ox - orad, oy - orad, ox + orad, oy + orad], fill=(*acc_c, 160))
-
     for _ in range(10 if style in (1, 3) else 5):
         ang = rng.uniform(-1.15, 1.15) - math.pi / 2.0
         x2 = ox + int(math.cos(ang) * 1800)
         y2 = oy + int(math.sin(ang) * 1800)
         draw.line([(ox, oy), (x2, y2)], fill=(*acc_c, rng.randint(25, 75)), width=rng.randint(18, 70))
-
     mid_c = tuple(max(0, int(v * 0.45)) for v in bot_c)
     hy = int(ch * rng.uniform(0.54, 0.72))
     hills = [(int((cw / 8) * s), hy + rng.randint(-150, 120)) for s in range(1, 9)]
     draw.polygon([(0, ch), (0, hy)] + hills + [(cw, ch)], fill=(*mid_c, 240))
-
     fy = int(ch * 0.78)
     if style in (0, 2):
         hx = int(cw * rng.uniform(0.36, 0.64))
@@ -306,15 +261,12 @@ def build_base_shot(shot_idx, caption):
             y1 = int(ch * 0.65) + k * 48
             y2 = int(ch * 0.34) + k * 48
             draw.line([(0, y1), (cw, y2)], fill=(*acc_c, 190 - k * 45), width=18 - k * 4)
-
     draw.rectangle([0, fy, cw, ch], fill=(*fg_c, 255))
-
     for _ in range(55):
         px = rng.randint(0, cw)
         py = rng.randint(0, ch)
         pr = rng.randint(3, 10)
         draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*acc_c, rng.randint(95, 225)))
-
     return _polish_visual(img.filter(ImageFilter.GaussianBlur(0.6)))
 
 
@@ -323,7 +275,6 @@ def generate_scene_images(client, topic, sentences):
     cw = int(FRAME_W * 1.3)
     ch = int(FRAME_H * 1.3)
     scene_bases = []
-
     for idx, prompt in enumerate(prompts):
         img = None
         try:
@@ -331,15 +282,10 @@ def generate_scene_images(client, topic, sentences):
             print(f"Scene {idx + 1}: AI image generated via Pollinations")
         except Exception as e:
             print(f"Scene {idx + 1} Pollinations fallback:", e)
-
         if img is None and client is not None:
             for model_name in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
                 try:
-                    res = client.models.generate_images(
-                        model=model_name,
-                        prompt=prompt,
-                        config={"number_of_images": 1, "aspect_ratio": "9:16"},
-                    )
+                    res = client.models.generate_images(model=model_name, prompt=prompt, config={"number_of_images": 1, "aspect_ratio": "9:16"})
                     if res.generated_images:
                         raw_bytes = res.generated_images[0].image.image_bytes
                         cand = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
@@ -349,13 +295,10 @@ def generate_scene_images(client, topic, sentences):
                             break
                 except Exception as e:
                     print(f"Scene {idx + 1} ({model_name}) fallback:", e)
-
         if img is None:
             print(f"Scene {idx + 1}: Using safe base shot fallback")
             img = build_base_shot(idx, prompt)
-
         scene_bases.append(np.asarray(img, dtype=np.uint8))
-
     return scene_bases
 
 
@@ -378,7 +321,6 @@ def generate_voiceover(story_text, out_mp3="voiceover.mp3"):
             return out_mp3
     except Exception as e:
         print("edge-tts fallback:", e)
-
     sr = 24000
     dur = int(TARGET_DURATION * sr)
     t = np.linspace(0, TARGET_DURATION, dur, endpoint=False)
@@ -390,12 +332,7 @@ def generate_voiceover(story_text, out_mp3="voiceover.mp3"):
         wf.setsampwidth(2)
         wf.setframerate(sr)
         wf.writeframes(pcm.tobytes())
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", wav_tmp, "-c:a", "libmp3lame", "-b:a", "128k", out_mp3],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, "-c:a", "libmp3lame", "-b:a", "128k", out_mp3], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     return out_mp3 if os.path.exists(out_mp3) else wav_tmp
 
 
@@ -403,19 +340,15 @@ def generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION):
     sr = 24000
     samples = int(duration * sr)
     t = np.linspace(0.0, duration, samples, endpoint=False)
-
     pulse = 0.55 + 0.45 * np.sin(2.0 * math.pi * 1.5 * t)
     pad1 = 0.045 * np.sin(2.0 * math.pi * 110.0 * t + 0.3 * np.sin(2.0 * math.pi * 0.25 * t))
     pad2 = 0.030 * np.sin(2.0 * math.pi * 164.81 * t)
     sub = 0.050 * np.sin(2.0 * math.pi * 55.0 * t)
-
     chime_env = np.exp(-((t % 4.0) ** 2) / 0.18)
     chime = 0.025 * chime_env * np.sin(2.0 * math.pi * 440.0 * t)
-
     fade_in = np.clip(t / 1.5, 0.0, 1.0)
     fade_out = np.clip((duration - t) / 2.0, 0.0, 1.0)
     mix = (pulse * (pad1 + pad2 + sub) + chime) * fade_in * fade_out
-
     pcm = (np.clip(mix, -1.0, 1.0) * 32767).astype(np.int16)
     wav_tmp = "bgm_temp.wav"
     with wave.open(wav_tmp, "wb") as wf:
@@ -423,13 +356,7 @@ def generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION):
         wf.setsampwidth(2)
         wf.setframerate(sr)
         wf.writeframes(pcm.tobytes())
-
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", wav_tmp, "-c:a", "libmp3lame", "-b:a", "128k", out_mp3],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, "-c:a", "libmp3lame", "-b:a", "128k", out_mp3], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 500:
         print("Background music generated:", out_mp3)
         return out_mp3
@@ -480,9 +407,7 @@ def _build_shot_clip(base_arr, shot_idx, duration, score):
         ch = min(sh, max(64, int(FRAME_H / z)))
         x0 = max(0, min(sw - cw, int(cx * sw - cw / 2)))
         y0 = max(0, min(sh - ch, int(cy * sh - ch / 2)))
-        crop = Image.fromarray(base_arr[y0 : y0 + ch, x0 : x0 + cw]).resize(
-            (FRAME_W, FRAME_H), Image.Resampling.BILINEAR
-        )
+        crop = Image.fromarray(base_arr[y0 : y0 + ch, x0 : x0 + cw]).resize((FRAME_W, FRAME_H), Image.Resampling.BILINEAR)
         crop = _apply_score_overlay(crop, score)
         return np.asarray(crop, dtype=np.uint8)
 
@@ -494,8 +419,7 @@ def _decode_b64_loose(b64_str):
     if not cleaned:
         return None
     pad_needed = (-len(cleaned)) % 4
-    cleaned_padded = cleaned + ("=" * pad_needed)
-    return base64.b64decode(cleaned_padded)
+    return base64.b64decode(cleaned + ("=" * pad_needed))
 
 
 def _refresh_if_needed(creds):
@@ -507,15 +431,17 @@ def _refresh_if_needed(creds):
     return creds if (creds and getattr(creds, "valid", False)) else None
 
 
+def _build_oauth_creds(token_val, refresh_val, client_id_val, client_secret_val, scopes):
+    token_endpoint = "https://" + "oauth2.googleapis.com/token"
+    return Credentials(token=token_val, refresh_token=refresh_val, token_uri=token_endpoint, client_id=client_id_val, client_secret=client_secret_val, scopes=scopes)
+
+
 def _load_youtube_creds():
     scopes = ["https://www.googleapis.com/auth/youtube.upload"]
     creds = None
-    token_url = "https://" + "oauth2.googleapis.com/token"
-
     cid = os.environ.get("YT_CLIENT_ID", "").strip()
     csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
     rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
-
     yt_b64 = os.environ.get("YT_TOKEN_B64", "").strip()
     if yt_b64:
         try:
@@ -527,21 +453,28 @@ def _load_youtube_creds():
                 except Exception:
                     creds = pickle.loads(raw_bytes)
                 if cid and getattr(creds, "client_id", None) is None:
-                    creds = Credentials(
-                        token=getattr(creds, "token", None),
-                        refresh_token=getattr(creds, "refresh_token", None) or rtok,
-                        token_uri=token_url,
-                        client_id=cid,
-                        client_secret=csec or getattr(creds, "client_secret", None),
-                        scopes=scopes,
-                    )
+                    creds = _build_oauth_creds(getattr(creds, "token", None), getattr(creds, "refresh_token", None) or rtok, cid, csec or getattr(creds, "client_secret", None), scopes)
                 print("Loaded YouTube credentials from YT_TOKEN_B64")
         except Exception as e:
             print("YT_TOKEN_B64 fallback:", e)
-
     if creds is None and cid and csec and rtok:
         try:
-            creds = Credentials(
-                token=None,
-                refresh_token=rtok,
-                
+            creds = _build_oauth_creds(None, rtok, cid, csec, scopes)
+            print("Loaded YouTube credentials from YT_CLIENT_ID/SECRET/REFRESH_TOKEN")
+        except Exception as e:
+            print("YouTube env creds error:", e)
+    return _refresh_if_needed(creds)
+
+
+def _load_drive_creds():
+    scopes = ["https://www.googleapis.com/auth/drive.file"]
+    creds = None
+    token_json_env = os.environ.get("GOOGLE_TOKEN_JSON", "").strip()
+    token_path = os.environ.get("GDRIVE_TOKEN_JSON", "token.json")
+    pickle_path = os.environ.get("GDRIVE_TOKEN_PICKLE", "token.pickle")
+    if token_json_env:
+        try:
+            creds = Credentials.from_authorized_user_info(json.loads(token_json_env), scopes=scopes)
+        except Exception as e:
+            print("Env Drive token warning:", e)
+    if creds is None and os.path.exists(
