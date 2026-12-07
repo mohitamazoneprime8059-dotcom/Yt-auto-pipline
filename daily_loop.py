@@ -151,7 +151,7 @@ def get_story(client=None):
             contents="Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. Only plain topic titles, one per line, no numbers, no bullets.",
         )
         ideas = [
-            re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
+            re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
             for line in (ideas_res.text or "").splitlines()
             if len(line.strip()) > 5
         ]
@@ -159,7 +159,7 @@ def get_story(client=None):
             topic = random.choice(ideas)
         prompt = f"Write a gripping 65-word Hindi 25-second YouTube Shorts narration on '{topic}' with short sentences ending in '।'. No emojis, no markdown, no scene notes."
         res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-        txt = re.sub(r"[*#\\[\\]()]", "", res.text or "").strip()
+        txt = re.sub(r"[*#\[\]()]", "", res.text or "").strip()
         if len(txt.split()) >= 25:
             return f"{topic[:55]} #shorts #hindistory", txt, topic
     except Exception as e:
@@ -202,7 +202,7 @@ def generate_scene_prompts(client, topic, sentences):
             )
             res = client.models.generate_content(model="gemini-2.5-flash", contents=q)
             raw_prompts = [
-                re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
+                re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
                 for line in (res.text or "").splitlines()
                 if len(line.strip()) > 15
             ]
@@ -498,4 +498,4 @@ def _build_shot_clip(base_arr, shot_idx, duration):
 
     def make_frame(t):
         p = min(1.0, max(0.0, t / max(duration, 1e-5)))
-        z = z0 + (z1 - 
+        z = z0 + (z1 - z0) * 
