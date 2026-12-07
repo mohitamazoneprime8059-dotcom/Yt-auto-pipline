@@ -130,7 +130,7 @@ def get_story(client=None):
             contents="Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. Only plain topic titles, one per line, no numbers, no bullets.",
         )
         ideas = [
-            re.sub(r"^[0-9.\-*#\\s]+", "", line).strip()
+            re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
             for line in (ideas_res.text or "").splitlines()
             if len(line.strip()) > 5
         ]
@@ -167,7 +167,7 @@ def generate_scene_prompts(client, topic, sentences):
     if client is not None:
         try:
             q = (
-                f"Topic: {topic}\\nLines: {selected}\\n"
+                f"Topic: {topic}\nLines: {selected}\n"
                 f"Write {count} detailed visual 2D scene prompts in English. "
                 "Each prompt must describe character appearance/clothing/expression, background setting, and dramatic atmosphere. "
                 "Keep character consistency across shots. Output only one prompt per line, no numbers, no bullets."
@@ -467,7 +467,7 @@ def _build_shot_clip(base_arr, shot_idx, duration):
 
 
 def _decode_b64_loose(b64_str):
-    cleaned = re.sub(r"\\s+", "", b64_str or "")
+    cleaned = re.sub(r"\s+", "", b64_str or "")
     if not cleaned:
         return None
     pad_needed = (-len(cleaned)) % 4
@@ -491,4 +491,4 @@ def _build_oauth_creds(token_val, refresh_val, client_id_val, client_secret_val,
 def _load_youtube_creds():
     scopes = ["https://www.googleapis.com/auth/youtube.upload"]
     creds = None
-    cid 
+    cid = 
