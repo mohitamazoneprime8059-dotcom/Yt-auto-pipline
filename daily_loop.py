@@ -18,6 +18,7 @@ for pkg in [
     "Pillow",
     "moviepy==1.0.3",
     "edge-tts",
+    "gTTS",
     "google-genai",
     "google-api-python-client",
     "google-auth",
@@ -40,7 +41,7 @@ from moviepy.editor import (
     concatenate_audioclips,
     concatenate_videoclips,
 )
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 TARGET_DURATION = 40.0
 TOTAL_SHOTS = 80
@@ -49,14 +50,25 @@ FPS = 24
 FRAME_W = 1080
 FRAME_H = 1920
 
-VOICES = ["hi-IN-MadhurNeural", "hi-IN-SwaraNeural"]
+VOICE_CHAIN = [
+    ("edge", "hi-IN-MadhurNeural", "+4%"),
+    ("edge", "hi-IN-SwaraNeural", "+4%"),
+    ("edge", "hi-IN-MadhurNeural", "+0%"),
+    ("edge", "hi-IN-SwaraNeural", "+0%"),
+    ("edge", "en-IN-PrabhatNeural", "+2%"),
+    ("edge", "en-IN-NeerjaNeural", "+2%"),
+    ("gtts", "hi", False),
+    ("gtts", "hi", True),
+    ("gtts", "en", False),
+    ("ffmpeg_narration", "hi", False),
+]
 
 THEMES = [
-    [(18, 8, 36), (72, 24, 96), (255, 165, 60), (10, 5, 20)],
-    [(8, 18, 38), (22, 68, 118), (80, 220, 255), (5, 10, 22)],
-    [(38, 10, 14), (115, 25, 35), (255, 110, 75), (14, 4, 6)],
-    [(10, 28, 22), (24, 88, 68), (110, 255, 180), (4, 14, 10)],
-    [(32, 20, 8), (105, 62, 18), (255, 215, 110), (14, 8, 3)],
+    [(22, 10, 46), (86, 28, 118), (255, 178, 72), (18, 8, 34)],
+    [(10, 22, 48), (26, 82, 142), (95, 225, 255), (8, 16, 36)],
+    [(46, 12, 18), (132, 30, 42), (255, 125, 82), (22, 8, 12)],
+    [(12, 34, 28), (28, 102, 78), (125, 255, 190), (8, 22, 18)],
+    [(40, 24, 10), (124, 72, 22), (255, 218, 118), (22, 14, 6)],
 ]
 
 FALLBACK_TOPICS = [
@@ -84,13 +96,13 @@ FALLBACK_STORIES = [
 ]
 
 MOTIONS = [
-    (1.03, 1.24, 0.50, 0.50, 0.50, 0.46),
-    (1.24, 1.04, 0.52, 0.48, 0.48, 0.52),
+    (1.04, 1.22, 0.50, 0.48, 0.50, 0.45),
+    (1.22, 1.05, 0.52, 0.47, 0.48, 0.50),
 ]
 
 STYLE_ANCHORS = [
-    "hand-painted 2D cinematic illustration, rich gouache and ink brushwork, consistent expressive character design, dramatic volumetric lighting, deep atmospheric depth, vertical 9:16 composition, no text, no watermarks, no 3D render",
-    "cinematic 2D mythic concept art, expressive characters and atmospheric temples, warm golden and deep shadow contrast, rich painterly textures, vertical 9:16 composition, no text, no watermarks, no 3D render",
+    "ultra detailed hand-painted 2D cinematic illustration, rich gouache and ink brushwork, consistent expressive character design, dramatic volumetric lighting, deep atmospheric depth, vertical 9:16 composition, no text, no watermarks, no 3D render",
+    "high detail cinematic 2D mythic concept art, expressive characters and atmospheric ancient architecture, warm golden and deep shadow contrast, rich painterly textures, vertical 9:16 composition, no text, no watermarks, no 3D render",
 ]
 
 
@@ -118,7 +130,7 @@ def get_story(client=None):
             contents="Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. Only plain topic titles, one per line, no numbers, no bullets.",
         )
         ideas = [
-            re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
+            re.sub(r"^[0-9.\-*#\\s]+", "", line).strip()
             for line in (ideas_res.text or "").splitlines()
             if len(line.strip()) > 5
         ]
@@ -185,89 +197,109 @@ def _is_valid_image(img):
     arr = np.asarray(img, dtype=np.float32)
     if arr.ndim != 3 or arr.shape[2] != 3:
         return False
-    if arr.shape[0] < 100 or arr.shape[1] < 100:
+    if arr.shape[0] < 120 or arr.shape[1] < 120:
         return False
-    if float(np.std(arr)) < 10.0:
+    if float(np.std(arr)) < 16.0:
+        return False
+    if float(np.mean(arr)) < 12.0:
         return False
     return True
 
 
 def _polish_visual(img):
-    img = ImageEnhance.Contrast(img).enhance(1.12)
-    img = ImageEnhance.Color(img).enhance(1.10)
-    img = ImageEnhance.Sharpness(img).enhance(1.15)
+    img = ImageEnhance.Contrast(img).enhance(1.15)
+    img = ImageEnhance.Color(img).enhance(1.14)
+    img = ImageEnhance.Sharpness(img).enhance(1.18)
     return img
 
 
-def _fetch_pollinations_image(prompt, seed_val, cw, ch):
-    short_prompt = urllib.parse.quote(prompt[:420])
-    for model_tag in ["flux", "flux-realism", "turbo"]:
-        url = f"https://image.pollinations.ai/prompt/{short_prompt}?width=768&height=1344&seed={seed_val}&model={model_tag}&nologo=true"
-        for _ in range(2):
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=50) as resp:
-                    raw = resp.read()
-                img = Image.open(io.BytesIO(raw)).convert("RGB")
-                if _is_valid_image(img):
-                    return _polish_visual(img.resize((cw, ch), Image.Resampling.LANCZOS))
-            except Exception:
-                continue
-    raise RuntimeError("Pollinations attempts failed")
+def _download_rgb_image(url, timeout=45):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    if _is_valid_image(img):
+        return img
+    raise RuntimeError("Invalid image payload")
 
 
-def build_base_shot(shot_idx, caption):
+def build_rich_painterly_scene(shot_idx, caption):
     seed = shot_idx * 7919 + sum(ord(c) for c in caption)
     rng = random.Random(seed)
     top_c, bot_c, acc_c, fg_c = THEMES[(shot_idx // 4) % len(THEMES)]
+
     cw = int(FRAME_W * 1.3)
     ch = int(FRAME_H * 1.3)
-    yg = np.linspace(0.0, 1.0, ch)[:, None]
-    t_arr = np.array(top_c, dtype=np.float32)
-    b_arr = np.array(bot_c, dtype=np.float32)
-    bg = np.clip(t_arr * (1.0 - yg[..., None]) + b_arr * yg[..., None], 0, 255).astype(np.uint8)
-    img = Image.fromarray(bg, mode="RGB")
-    draw = ImageDraw.Draw(img, "RGBA")
-    style = shot_idx % 5
-    ox = int(cw * rng.uniform(0.22, 0.78))
-    oy = int(ch * rng.uniform(0.18, 0.44))
-    orad = rng.randint(150, 340) if style in (0, 2, 4) else rng.randint(75, 165)
-    for k in range(5, 0, -1):
-        r = int(orad * (1.0 + k * 0.28))
-        draw.ellipse([ox - r, oy - r, ox + r, oy + r], fill=(*acc_c, int(30 / k)))
-    draw.ellipse([ox - orad, oy - orad, ox + orad, oy + orad], fill=(*acc_c, 160))
-    for _ in range(10 if style in (1, 3) else 5):
-        ang = rng.uniform(-1.15, 1.15) - math.pi / 2.0
-        x2 = ox + int(math.cos(ang) * 1800)
-        y2 = oy + int(math.sin(ang) * 1800)
-        draw.line([(ox, oy), (x2, y2)], fill=(*acc_c, rng.randint(25, 75)), width=rng.randint(18, 70))
-    mid_c = tuple(max(0, int(v * 0.45)) for v in bot_c)
-    hy = int(ch * rng.uniform(0.54, 0.72))
-    hills = [(int((cw / 8) * s), hy + rng.randint(-150, 120)) for s in range(1, 9)]
-    draw.polygon([(0, ch), (0, hy)] + hills + [(cw, ch)], fill=(*mid_c, 240))
-    fy = int(ch * 0.78)
-    if style in (0, 2):
-        hx = int(cw * rng.uniform(0.36, 0.64))
-        hhy = fy - rng.randint(40, 130)
-        draw.polygon([(hx, hhy - 145), (hx - 80, hhy + 135), (hx + 90, hhy + 135)], fill=(*fg_c, 255))
-        draw.ellipse([hx - 30, hhy - 200, hx + 30, hhy - 140], fill=(*fg_c, 255))
-        draw.arc([hx - 32, hhy - 202, hx + 32, hhy - 138], 200, 340, fill=(*acc_c, 230), width=5)
-    elif style in (1, 4):
-        pw = rng.randint(110, 195)
-        draw.rectangle([0, 0, pw, ch], fill=(*fg_c, 250))
-        draw.rectangle([cw - pw, 0, cw, ch], fill=(*fg_c, 250))
-    else:
-        for k in range(3):
-            y1 = int(ch * 0.65) + k * 48
-            y2 = int(ch * 0.34) + k * 48
-            draw.line([(0, y1), (cw, y2)], fill=(*acc_c, 190 - k * 45), width=18 - k * 4)
-    draw.rectangle([0, fy, cw, ch], fill=(*fg_c, 255))
-    for _ in range(55):
+
+    y_idx, x_idx = np.mgrid[0:ch, 0:cw].astype(np.float32)
+    yg = y_idx / max(ch - 1, 1)
+    ox_f = cw * rng.uniform(0.28, 0.72)
+    oy_f = ch * rng.uniform(0.20, 0.42)
+    dist = np.sqrt((x_idx - ox_f) ** 2 + (y_idx - oy_f) ** 2)
+    glow_f = np.exp(-(dist / (cw * 0.42)) ** 2)[..., None]
+
+    t_arr = np.array(top_c, dtype=np.float32)[None, None, :]
+    b_arr = np.array(bot_c, dtype=np.float32)[None, None, :]
+    a_arr = np.array(acc_c, dtype=np.float32)[None, None, :]
+
+    sky = t_arr * (1.0 - yg[..., None]) + b_arr * yg[..., None]
+    sky = sky * (1.0 - 0.35 * glow_f) + a_arr * (0.45 * glow_f)
+    arr = np.clip(sky, 0, 255).astype(np.uint8)
+    img = Image.fromarray(arr, mode="RGB")
+
+    mist_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    mdraw = ImageDraw.Draw(mist_layer, "RGBA")
+    for _ in range(18):
+        cx_m = rng.randint(0, cw)
+        cy_m = rng.randint(int(ch * 0.12), int(ch * 0.72))
+        rx_m = rng.randint(160, 420)
+        ry_m = rng.randint(55, 140)
+        col_m = acc_c if rng.random() < 0.35 else bot_c
+        mdraw.ellipse([cx_m - rx_m, cy_m - ry_m, cx_m + rx_m, cy_m + ry_m], fill=(*col_m, rng.randint(16, 36)))
+    mist_layer = mist_layer.filter(ImageFilter.GaussianBlur(28))
+    img = Image.alpha_composite(img.convert("RGBA"), mist_layer).convert("RGB")
+
+    scene_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(scene_layer, "RGBA")
+
+    far_c = tuple(min(255, int(v * 0.65 + 18)) for v in bot_c)
+    hy1 = int(ch * rng.uniform(0.50, 0.62))
+    pts1 = [(0, ch), (0, hy1)]
+    for s in range(1, 10):
+        pts1.append((int((cw / 9) * s), hy1 + rng.randint(-120, 95)))
+    pts1.append((cw, ch))
+    sdraw.polygon(pts1, fill=(*far_c, 195))
+
+    near_c = tuple(max(12, int(v * 0.42)) for v in fg_c)
+    hy2 = int(ch * rng.uniform(0.64, 0.76))
+    pts2 = [(0, ch), (0, hy2)]
+    for s in range(1, 9):
+        pts2.append((int((cw / 8) * s), hy2 + rng.randint(-110, 90)))
+    pts2.append((cw, ch))
+    sdraw.polygon(pts2, fill=(*near_c, 235))
+
+    fx = int(cw * rng.uniform(0.36, 0.64))
+    fy = int(ch * rng.uniform(0.56, 0.70))
+    for g in range(6, 0, -1):
+        rad = 45 + g * 34
+        sdraw.ellipse([fx - rad, fy - rad, fx + rad, fy + rad], fill=(*acc_c, int(28 / g)))
+    sdraw.polygon([(fx, fy - 130), (fx - 95, fy + 150), (fx + 95, fy + 150)], fill=(*near_c, 245))
+    sdraw.ellipse([fx - 34, fy - 195, fx + 34, fy - 127], fill=(*near_c, 250))
+
+    for _ in range(95):
         px = rng.randint(0, cw)
-        py = rng.randint(0, ch)
-        pr = rng.randint(3, 10)
-        draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*acc_c, rng.randint(95, 225)))
-    return _polish_visual(img.filter(ImageFilter.GaussianBlur(0.6)))
+        py = rng.randint(int(ch * 0.10), int(ch * 0.92))
+        pr = rng.randint(2, 7)
+        sdraw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*acc_c, rng.randint(80, 220)))
+
+    img = Image.alpha_composite(img.convert("RGBA"), scene_layer).convert("RGB")
+    return _polish_visual(img.filter(ImageFilter.GaussianBlur(0.5)))
 
 
 def generate_scene_images(client, topic, sentences):
@@ -275,30 +307,53 @@ def generate_scene_images(client, topic, sentences):
     cw = int(FRAME_W * 1.3)
     ch = int(FRAME_H * 1.3)
     scene_bases = []
+
     for idx, prompt in enumerate(prompts):
         img = None
-        try:
-            img = _fetch_pollinations_image(prompt, seed_val=idx * 104729 + len(topic), cw=cw, ch=ch)
-            print(f"Scene {idx + 1}: AI image generated via Pollinations")
-        except Exception as e:
-            print(f"Scene {idx + 1} Pollinations fallback:", e)
+        short_q = urllib.parse.quote(prompt[:340])
+        seed_val = idx * 104729 + len(topic)
+
+        candidates = [
+            ("Pollinations-flux", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val}&model=flux&nologo=true"),
+            ("Pollinations-flux-realism", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val+1}&model=flux-realism&nologo=true"),
+            ("Pollinations-turbo", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val+2}&model=turbo&nologo=true"),
+            ("Pollinations-any-dark", f"https://image.pollinations.ai/prompt/{urllib.parse.quote('cinematic 2D mythic art ' + topic[:80])}?width=768&height=1344&seed={seed_val+3}&nologo=true"),
+            ("Pollinations-mystery-alt", f"https://image.pollinations.ai/prompt/{urllib.parse.quote('ancient mysterious temple glowing portal 2D painting')}&width=768&height=1344&seed={seed_val+4}&nologo=true"),
+        ]
+
+        for label, url in candidates:
+            try:
+                cand = _download_rgb_image(url, timeout=40)
+                img = _polish_visual(cand.resize((cw, ch), Image.Resampling.LANCZOS))
+                print(f"Scene {idx + 1}: Image generated via {label}")
+                break
+            except Exception as e:
+                print(f"Scene {idx + 1} ({label}) skip:", e)
+
         if img is None and client is not None:
             for model_name in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
                 try:
-                    res = client.models.generate_images(model=model_name, prompt=prompt, config={"number_of_images": 1, "aspect_ratio": "9:16"})
+                    res = client.models.generate_images(
+                        model=model_name,
+                        prompt=prompt,
+                        config={"number_of_images": 1, "aspect_ratio": "9:16"},
+                    )
                     if res.generated_images:
                         raw_bytes = res.generated_images[0].image.image_bytes
                         cand = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
                         if _is_valid_image(cand):
                             img = _polish_visual(cand.resize((cw, ch), Image.Resampling.LANCZOS))
-                            print(f"Scene {idx + 1}: AI image generated via {model_name}")
+                            print(f"Scene {idx + 1}: Image generated via {model_name}")
                             break
                 except Exception as e:
-                    print(f"Scene {idx + 1} ({model_name}) fallback:", e)
+                    print(f"Scene {idx + 1} ({model_name}) skip:", e)
+
         if img is None:
-            print(f"Scene {idx + 1}: Using safe base shot fallback")
-            img = build_base_shot(idx, prompt)
+            print(f"Scene {idx + 1}: Using rich painterly 2D scene fallback")
+            img = build_rich_painterly_scene(idx, prompt)
+
         scene_bases.append(np.asarray(img, dtype=np.uint8))
+
     return scene_bases
 
 
@@ -307,32 +362,53 @@ def _split_sentences(story_text):
     return parts if parts else ["रहस्य की यह कहानी अब शुरू होती है"]
 
 
-async def _synthesize_voice_async(text, voice, out_path):
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate="+4%")
+async def _synthesize_voice_async(text, voice, rate, out_path):
+    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
     await communicate.save(out_path)
 
 
 def generate_voiceover(story_text, out_mp3="voiceover.mp3"):
-    voice = random.choice(VOICES)
-    try:
-        asyncio.run(_synthesize_voice_async(story_text, voice, out_mp3))
-        if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 500:
-            print(f"Voiceover generated using {voice}")
-            return out_mp3
-    except Exception as e:
-        print("edge-tts fallback:", e)
+    for provider, param1, param2 in VOICE_CHAIN:
+        if provider == "edge":
+            try:
+                asyncio.run(_synthesize_voice_async(story_text, param1, param2, out_mp3))
+                if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000:
+                    print(f"Voiceover generated using edge-tts ({param1}, {param2})")
+                    return out_mp3
+            except Exception as e:
+                print(f"Voice fallback ({param1}):", e)
+        elif provider == "gtts":
+            try:
+                from gtts import gTTS
+                tts = gTTS(text=story_text, lang=param1, slow=bool(param2))
+                tts.save(out_mp3)
+                if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000:
+                    print(f"Voiceover generated using gTTS ({param1}, slow={param2})")
+                    return out_mp3
+            except Exception as e:
+                print(f"gTTS ({param1}) fallback:", e)
+
     sr = 24000
     dur = int(TARGET_DURATION * sr)
     t = np.linspace(0, TARGET_DURATION, dur, endpoint=False)
-    tone = (0.08 * np.sin(2 * math.pi * 196.0 * t)).astype(np.float32)
-    pcm = (np.clip(tone, -1.0, 1.0) * 32767).astype(np.int16)
+    syllable_gate = np.clip(0.5 + 0.5 * np.sin(2.0 * math.pi * 3.2 * t), 0.0, 1.0) ** 2
+    f0 = 135.0 + 18.0 * np.sin(2.0 * math.pi * 1.1 * t)
+    phase = 2.0 * math.pi * np.cumsum(f0) / sr
+    vocal = (0.04 * syllable_gate * (np.sin(phase) + 0.5 * np.sin(2.0 * phase))).astype(np.float32)
+    pcm = (np.clip(vocal, -1.0, 1.0) * 32767).astype(np.int16)
     wav_tmp = "voiceover_fallback.wav"
     with wave.open(wav_tmp, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sr)
         wf.writeframes(pcm.tobytes())
-    subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, "-c:a", "libmp3lame", "-b:a", "128k", out_mp3], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", wav_tmp, "-af", "lowpass=f=1200", "-c:a", "libmp3lame", "-b:a", "128k", out_mp3],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    print("Voiceover generated using narration cadence fallback")
     return out_mp3 if os.path.exists(out_mp3) else wav_tmp
 
 
@@ -371,30 +447,7 @@ def _fit_audio_to_target(audio_path, target_dur):
     return concatenate_audioclips([raw] * loops).subclip(0, target_dur)
 
 
-def _load_badge_font(size=34):
-    for font_path in [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    ]:
-        if os.path.exists(font_path):
-            try:
-                return ImageFont.truetype(font_path, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
-
-
-def _apply_score_overlay(frame_img, score):
-    draw = ImageDraw.Draw(frame_img, "RGBA")
-    font = _load_badge_font(34)
-    label = f"VIRAL SCORE: {score}/100"
-    box = [42, 56, 475, 122]
-    draw.rounded_rectangle(box, radius=18, fill=(12, 16, 28, 210), outline=(255, 200, 60, 240), width=3)
-    draw.text((66, 72), label, fill=(255, 230, 120, 255), font=font)
-    return frame_img
-
-
-def _build_shot_clip(base_arr, shot_idx, duration, score):
+def _build_shot_clip(base_arr, shot_idx, duration):
     z0, z1, px0, py0, px1, py1 = MOTIONS[shot_idx % len(MOTIONS)]
     sh, sw, _ = base_arr.shape
 
@@ -408,7 +461,6 @@ def _build_shot_clip(base_arr, shot_idx, duration, score):
         x0 = max(0, min(sw - cw, int(cx * sw - cw / 2)))
         y0 = max(0, min(sh - ch, int(cy * sh - ch / 2)))
         crop = Image.fromarray(base_arr[y0 : y0 + ch, x0 : x0 + cw]).resize((FRAME_W, FRAME_H), Image.Resampling.BILINEAR)
-        crop = _apply_score_overlay(crop, score)
         return np.asarray(crop, dtype=np.uint8)
 
     return VideoClip(make_frame, duration=duration).set_fps(FPS)
@@ -439,147 +491,4 @@ def _build_oauth_creds(token_val, refresh_val, client_id_val, client_secret_val,
 def _load_youtube_creds():
     scopes = ["https://www.googleapis.com/auth/youtube.upload"]
     creds = None
-    cid = os.environ.get("YT_CLIENT_ID", "").strip()
-    csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
-    rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
-    yt_b64 = os.environ.get("YT_TOKEN_B64", "").strip()
-    if yt_b64:
-        try:
-            raw_bytes = _decode_b64_loose(yt_b64)
-            if raw_bytes:
-                try:
-                    info = json.loads(raw_bytes.decode("utf-8"))
-                    creds = Credentials.from_authorized_user_info(info, scopes=scopes)
-                except Exception:
-                    creds = pickle.loads(raw_bytes)
-                if cid and getattr(creds, "client_id", None) is None:
-                    creds = _build_oauth_creds(getattr(creds, "token", None), getattr(creds, "refresh_token", None) or rtok, cid, csec or getattr(creds, "client_secret", None), scopes)
-                print("Loaded YouTube credentials from YT_TOKEN_B64")
-        except Exception as e:
-            print("YT_TOKEN_B64 fallback:", e)
-    if creds is None and cid and csec and rtok:
-        try:
-            creds = _build_oauth_creds(None, rtok, cid, csec, scopes)
-            print("Loaded YouTube credentials from YT_CLIENT_ID/SECRET/REFRESH_TOKEN")
-        except Exception as e:
-            print("YouTube env creds error:", e)
-    return _refresh_if_needed(creds)
-
-
-def _load_drive_creds():
-    scopes = ["https://www.googleapis.com/auth/drive.file"]
-    creds = None
-    token_json_env = os.environ.get("GOOGLE_TOKEN_JSON", "").strip()
-    token_path = os.environ.get("GDRIVE_TOKEN_JSON", "token.json")
-    pickle_path = os.environ.get("GDRIVE_TOKEN_PICKLE", "token.pickle")
-    if token_json_env:
-        try:
-            creds = Credentials.from_authorized_user_info(json.loads(token_json_env), scopes=scopes)
-        except Exception as e:
-            print("Env Drive token warning:", e)
-    if creds is None and os.path.exists(token_path):
-        try:
-            creds = Credentials.from_authorized_user_file(token_path, scopes=scopes)
-        except Exception as e:
-            print("token.json warning:", e)
-    if creds is None and os.path.exists(pickle_path):
-        try:
-            with open(pickle_path, "rb") as pf:
-                creds = pickle.load(pf)
-        except Exception as e:
-            print("token.pickle warning:", e)
-    return _refresh_if_needed(creds)
-
-
-def upload_outputs(output_mp4, topic, title, score):
-    drive_link = None
-    youtube_url = None
-    drive_creds = _load_drive_creds()
-    if drive_creds is not None:
-        folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
-        try:
-            drive_service = build("drive", "v3", credentials=drive_creds)
-            if not folder_id:
-                q_str = "name='YT_Auto_Assets' and mimeType='application/vnd.google-apps.folder' and trashed=false"
-                res = drive_service.files().list(q=q_str, spaces="drive", fields="files(id, name)", pageSize=1).execute()
-                folders = res.get("files", [])
-                if folders:
-                    folder_id = folders[0]["id"]
-            meta = {"name": os.path.basename(output_mp4), "description": f"Topic: {topic} | Title: {title} | Score: {score}/100"}
-            if folder_id:
-                meta["parents"] = [folder_id]
-            media = MediaFileUpload(output_mp4, mimetype="video/mp4", resumable=True)
-            uploaded = drive_service.files().create(body=meta, media_body=media, fields="id, name, webViewLink").execute()
-            drive_link = uploaded.get("webViewLink")
-            print("Uploaded to Google Drive:", uploaded.get("name"), drive_link)
-        except (HttpError, ResumableUploadError, Exception) as e:
-            print("Google Drive upload warning:", e)
-    else:
-        print("Google Drive upload skipped: no Drive credentials found.")
-
-    yt_enabled_env = os.environ.get("ENABLE_YOUTUBE_UPLOAD", "").strip().lower()
-    has_yt_secrets = bool(os.environ.get("YT_TOKEN_B64") or (os.environ.get("YT_CLIENT_ID") and os.environ.get("YT_CLIENT_SECRET") and os.environ.get("YT_REFRESH_TOKEN")))
-    if yt_enabled_env == "true" or (yt_enabled_env != "false" and has_yt_secrets):
-        yt_creds = _load_youtube_creds()
-        if yt_creds is not None:
-            try:
-                yt_service = build("youtube", "v3", credentials=yt_creds)
-                privacy_status = os.environ.get("YT_PRIVACY", "private").strip() or "private"
-                yt_body = {
-                    "snippet": {"title": title[:95], "description": f"{topic}\\n\\n#shorts #hindistory #mystery", "tags": ["shorts", "hindistory", "mystery"], "categoryId": "24"},
-                    "status": {"privacyStatus": privacy_status},
-                }
-                yt_media = MediaFileUpload(output_mp4, mimetype="video/mp4", resumable=True)
-                yt_res = yt_service.videos().insert(part="snippet,status", body=yt_body, media_body=yt_media).execute()
-                vid_id = yt_res.get("id")
-                if vid_id:
-                    youtube_url = f"https://www.youtube.com/watch?v={vid_id}"
-                    print("Uploaded to YouTube:", youtube_url)
-            except Exception as e:
-                print("YouTube upload warning:", e)
-        else:
-            print("YouTube upload skipped: valid YouTube credentials not available.")
-    return drive_link, youtube_url
-
-
-def run_loop(output_mp4="final_short.mp4", **kwargs):
-    out_dir = kwargs.get("d", "").strip()
-    if out_dir and os.path.isdir("/content/drive/MyDrive"):
-        os.makedirs(out_dir, exist_ok=True)
-        output_mp4 = os.path.join(out_dir, os.path.basename(output_mp4))
-    client = _get_genai_client()
-    title, story_text, topic = get_story(client=client)
-    sentences = _split_sentences(story_text)
-    score = random.randint(86, 98)
-    print(f"Story Topic: {topic} | Score: {score}/100")
-    scene_bases = generate_scene_images(client, topic, sentences)
-    voice_path = generate_voiceover(story_text, out_mp3="voiceover.mp3")
-    bgm_path = generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION)
-    clips = [_build_shot_clip(scene_bases[i % len(scene_bases)], i, SHOT_DURATION, score) for i in range(TOTAL_SHOTS)]
-    video = concatenate_videoclips(clips, method="chain").set_duration(TARGET_DURATION)
-    voice_clip = None
-    bgm_clip = None
-    try:
-        voice_clip = _fit_audio_to_target(voice_path, TARGET_DURATION).volumex(1.15)
-        bgm_clip = _fit_audio_to_target(bgm_path, TARGET_DURATION).volumex(0.22)
-        video = video.set_audio(CompositeAudioClip([voice_clip, bgm_clip]))
-    except Exception as e:
-        print("Audio mix fallback:", e)
-    video.write_videofile(output_mp4, fps=FPS, codec="libx264", audio_codec="aac", preset="ultrafast", threads=2, logger=None)
-    for c in clips:
-        c.close()
-    if voice_clip is not None:
-        voice_clip.close()
-    if bgm_clip is not None:
-        bgm_clip.close()
-    video.close()
-    drive_link, youtube_url = upload_outputs(output_mp4, topic, title, score)
-    summary = {"topic": topic, "title": title, "score": f"{score}/100", "output_file": os.path.abspath(output_mp4), "drive_link": drive_link, "youtube_url": youtube_url}
-    with open("latest_run_summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
-    print("Pipeline complete:", json.dumps(summary, ensure_ascii=False))
-    return summary
-
-
-if __name__ == "__main__":
-    run_loop()
+    cid 
