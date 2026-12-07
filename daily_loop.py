@@ -426,5 +426,121 @@ def generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION):
 
     subprocess.run(
         ["ffmpeg", "-y", "-i", wav_tmp, "-c:a", "libmp3lame", "-b:a", "128k", out_mp3],
-        stdout=subprocess.DEVNULL
-    
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 500:
+        print("Background music generated:", out_mp3)
+        return out_mp3
+    return wav_tmp
+
+
+def _fit_audio_to_target(audio_path, target_dur):
+    raw = AudioFileClip(audio_path)
+    if raw.duration >= target_dur:
+        return raw.subclip(0, target_dur)
+    loops = int(math.ceil(target_dur / max(raw.duration, 0.5)))
+    return concatenate_audioclips([raw] * loops).subclip(0, target_dur)
+
+
+def _load_badge_font(size=34):
+    for font_path in [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ]:
+        if os.path.exists(font_path):
+            try:
+                return ImageFont.truetype(font_path, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _apply_score_overlay(frame_img, score):
+    draw = ImageDraw.Draw(frame_img, "RGBA")
+    font = _load_badge_font(34)
+    label = f"VIRAL SCORE: {score}/100"
+    box = [42, 56, 475, 122]
+    draw.rounded_rectangle(box, radius=18, fill=(12, 16, 28, 210), outline=(255, 200, 60, 240), width=3)
+    draw.text((66, 72), label, fill=(255, 230, 120, 255), font=font)
+    return frame_img
+
+
+def _build_shot_clip(base_arr, shot_idx, duration, score):
+    z0, z1, px0, py0, px1, py1 = MOTIONS[shot_idx % len(MOTIONS)]
+    sh, sw, _ = base_arr.shape
+
+    def make_frame(t):
+        p = min(1.0, max(0.0, t / max(duration, 1e-5)))
+        z = z0 + (z1 - z0) * p
+        cx = px0 + (px1 - px0) * p
+        cy = py0 + (py1 - py0) * p
+        cw = min(sw, max(64, int(FRAME_W / z)))
+        ch = min(sh, max(64, int(FRAME_H / z)))
+        x0 = max(0, min(sw - cw, int(cx * sw - cw / 2)))
+        y0 = max(0, min(sh - ch, int(cy * sh - ch / 2)))
+        crop = Image.fromarray(base_arr[y0 : y0 + ch, x0 : x0 + cw]).resize(
+            (FRAME_W, FRAME_H), Image.Resampling.BILINEAR
+        )
+        crop = _apply_score_overlay(crop, score)
+        return np.asarray(crop, dtype=np.uint8)
+
+    return VideoClip(make_frame, duration=duration).set_fps(FPS)
+
+
+def _decode_b64_loose(b64_str):
+    cleaned = re.sub(r"\s+", "", b64_str or "")
+    if not cleaned:
+        return None
+    pad_needed = (-len(cleaned)) % 4
+    cleaned_padded = cleaned + ("=" * pad_needed)
+    return base64.b64decode(cleaned_padded)
+
+
+def _refresh_if_needed(creds):
+    if creds and (getattr(creds, "expired", False) or not getattr(creds, "token", None)) and getattr(creds, "refresh_token", None):
+        try:
+            creds.refresh(Request())
+        except Exception as e:
+            print("Token refresh warning:", e)
+    return creds if (creds and getattr(creds, "valid", False)) else None
+
+
+def _load_youtube_creds():
+    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
+    creds = None
+
+    cid = os.environ.get("YT_CLIENT_ID", "").strip()
+    csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
+    rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
+
+    yt_b64 = os.environ.get("YT_TOKEN_B64", "").strip()
+    if yt_b64:
+        try:
+            raw_bytes = _decode_b64_loose(yt_b64)
+            if raw_bytes:
+                try:
+                    info = json.loads(raw_bytes.decode("utf-8"))
+                    creds = Credentials.from_authorized_user_info(info, scopes=scopes)
+                except Exception:
+                    creds = pickle.loads(raw_bytes)
+                if cid and getattr(creds, "client_id", None) is None:
+                    creds = Credentials(
+                        token=getattr(creds, "token", None),
+                        refresh_token=getattr(creds, "refresh_token", None) or rtok,
+                        token_uri="https://oauth2.googleapis.com/token",
+                        client_id=cid,
+                        client_secret=csec or getattr(creds, "client_secret", None),
+                        scopes=scopes,
+                    )
+                print("Loaded YouTube credentials from YT_TOKEN_B64")
+        except Exception as e:
+            print("YT_TOKEN_B64 fallback:", e)
+
+    if creds is None and cid and csec and rtok:
+        try:
+            creds = Credentials(
+                token=None,
+                refresh_token=rtok,
+                token_uri="https://oauth2.googl
