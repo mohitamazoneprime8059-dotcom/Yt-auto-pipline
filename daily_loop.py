@@ -489,197 +489,58 @@ def _build_shot_clip(base_arr, shot_idx, duration, score):
     return VideoClip(make_frame, duration=duration).set_fps(FPS)
 
 
-def _load_google_creds(scopes):
-    creds = None
-    token_json_env = os.environ.get("GOOGLE_TOKEN_JSON", "").strip()
-    token_path = os.environ.get("GDRIVE_TOKEN_JSON", "token.json")
-    pickle_path = os.environ.get("GDRIVE_TOKEN_PICKLE", "token.pickle")
+def _decode_b64_loose(b64_str):
+    cleaned = re.sub(r"\s+", "", b64_str or "")
+    if not cleaned:
+        return None
+    pad_needed = (-len(cleaned)) % 4
+    cleaned_padded = cleaned + ("=" * pad_needed)
+    return base64.b64decode(cleaned_padded)
 
-    if token_json_env:
-        try:
-            creds = Credentials.from_authorized_user_info(json.loads(token_json_env), scopes=scopes)
-        except Exception as e:
-            print("Env token load warning:", e)
 
-    if creds is None and os.path.exists(token_path):
-        try:
-            creds = Credentials.from_authorized_user_file(token_path, scopes=scopes)
-        except Exception as e:
-            print("token.json load warning:", e)
-
-    if creds is None and os.path.exists(pickle_path):
-        try:
-            with open(pickle_path, "rb") as pf:
-                creds = pickle.load(pf)
-        except Exception as e:
-            print("token.pickle load warning:", e)
-
-    if creds is None:
-        yt_b64 = os.environ.get("YT_TOKEN_B64", "").strip()
-        if yt_b64:
-            try:
-                raw_bytes = base64.b64decode(yt_b64)
-                try:
-                    info = json.loads(raw_bytes.decode("utf-8"))
-                    creds = Credentials.from_authorized_user_info(info, scopes=scopes)
-                except Exception:
-                    creds = pickle.loads(raw_bytes)
-                print("Loaded credentials from YT_TOKEN_B64")
-            except Exception as e:
-                print("YT_TOKEN_B64 load warning:", e)
-
-    if creds is None:
-        cid = os.environ.get("YT_CLIENT_ID", "").strip()
-        csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
-        rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
-        if cid and csec and rtok:
-            try:
-                creds = Credentials(
-                    token=None,
-                    refresh_token=rtok,
-                    token_uri="https://oauth2.googleapis.com/token",
-                    client_id=cid,
-                    client_secret=csec,
-                    scopes=scopes,
-                )
-                print("Built credentials from YT_CLIENT_ID/SECRET/REFRESH_TOKEN")
-            except Exception as e:
-                print("OAuth env build warning:", e)
-
+def _refresh_if_needed(creds):
     if creds and (getattr(creds, "expired", False) or not getattr(creds, "token", None)) and getattr(creds, "refresh_token", None):
         try:
             creds.refresh(Request())
         except Exception as e:
             print("Token refresh warning:", e)
-
     return creds if (creds and getattr(creds, "valid", False)) else None
 
 
-def upload_outputs(output_mp4, topic, title, score):
-    drive_link = None
-    youtube_url = None
-    scopes = [
-        "https://www.googleapis.com/auth/drive.file",
-        "https://www.googleapis.com/auth/youtube.upload",
-    ]
-    creds = _load_google_creds(scopes)
-    if creds is None:
-        print("Upload skipped: valid Google credentials not found in environment/files.")
-        return drive_link, youtube_url
+def _load_youtube_creds():
+    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
+    creds = None
 
-    folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
-    try:
-        drive_service = build("drive", "v3", credentials=creds)
-        if not folder_id:
-            res = drive_service.files().list(q="name='YT_Auto_Assets' and mimeType='application/vnd.google-apps.folder' and trashed=false", spaces="drive", fields="files(id, name)", pageSize=1).execute()
-            folders = res.get("files", [])
-            if folders:
-                folder_id = folders[0]["id"]
+    cid = os.environ.get("YT_CLIENT_ID", "").strip()
+    csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
+    rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
 
-        meta = {
-            "name": os.path.basename(output_mp4),
-            "description": f"Topic: {topic} | Title: {title} | Score: {score}/100",
-        }
-        if folder_id:
-            meta["parents"] = [folder_id]
-
-        media = MediaFileUpload(output_mp4, mimetype="video/mp4", resumable=True)
-        uploaded = drive_service.files().create(body=meta, media_body=media, fields="id, name, webViewLink").execute()
-        drive_link = uploaded.get("webViewLink")
-        print("Uploaded to Google Drive:", uploaded.get("name"), drive_link)
-    except (HttpError, ResumableUploadError, Exception) as e:
-        print("Google Drive upload warning:", e)
-
-    yt_enabled_env = os.environ.get("ENABLE_YOUTUBE_UPLOAD", "").strip().lower()
-    has_yt_secrets = bool(os.environ.get("YT_TOKEN_B64") or os.environ.get("YT_REFRESH_TOKEN"))
-    if yt_enabled_env == "true" or (yt_enabled_env != "false" and has_yt_secrets):
+    yt_b64 = os.environ.get("YT_TOKEN_B64", "").strip()
+    if yt_b64:
         try:
-            yt_service = build("youtube", "v3", credentials=creds)
-            privacy_status = os.environ.get("YT_PRIVACY", "private").strip() or "private"
-            yt_body = {
-                "snippet": {
-                    "title": title[:95],
-                    "description": f"{topic}\n\n#shorts #hindistory #mystery",
-                    "tags": ["shorts", "hindistory", "mystery"],
-                    "categoryId": "24",
-                },
-                "status": {"privacyStatus": privacy_status},
-            }
-            yt_media = MediaFileUpload(output_mp4, mimetype="video/mp4", resumable=True)
-            yt_res = yt_service.videos().insert(part="snippet,status", body=yt_body, media_body=yt_media).execute()
-            vid_id = yt_res.get("id")
-            if vid_id:
-                youtube_url = f"https://www.youtube.com/watch?v={vid_id}"
-                print("Uploaded to YouTube:", youtube_url)
+            raw_bytes = _decode_b64_loose(yt_b64)
+            if raw_bytes:
+                try:
+                    info = json.loads(raw_bytes.decode("utf-8"))
+                    creds = Credentials.from_authorized_user_info(info, scopes=scopes)
+                except Exception:
+                    creds = pickle.loads(raw_bytes)
+                if cid and getattr(creds, "client_id", None) is None:
+                    creds = Credentials(
+                        token=getattr(creds, "token", None),
+                        refresh_token=getattr(creds, "refresh_token", None) or rtok,
+                        token_uri="https://oauth2.googleapis.com/token",
+                        client_id=cid,
+                        client_secret=csec or getattr(creds, "client_secret", None),
+                        scopes=scopes,
+                    )
+                print("Loaded YouTube credentials from YT_TOKEN_B64")
         except Exception as e:
-            print("YouTube upload warning:", e)
+            print("YT_TOKEN_B64 fallback:", e)
 
-    return drive_link, youtube_url
-
-
-def run_loop(output_mp4="final_short.mp4", **kwargs):
-    out_dir = kwargs.get("d", "").strip()
-    if out_dir and os.path.isdir("/content/drive/MyDrive"):
-        os.makedirs(out_dir, exist_ok=True)
-        output_mp4 = os.path.join(out_dir, os.path.basename(output_mp4))
-
-    client = _get_genai_client()
-    title, story_text, topic = get_story(client=client)
-    sentences = _split_sentences(story_text)
-    score = random.randint(86, 98)
-    print(f"Story Topic: {topic} | Score: {score}/100")
-
-    scene_bases = generate_scene_images(client, topic, sentences)
-    voice_path = generate_voiceover(story_text, out_mp3="voiceover.mp3")
-    bgm_path = generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION)
-
-    clips = [
-        _build_shot_clip(scene_bases[i % len(scene_bases)], i, SHOT_DURATION, score)
-        for i in range(TOTAL_SHOTS)
-    ]
-    video = concatenate_videoclips(clips, method="chain").set_duration(TARGET_DURATION)
-
-    voice_clip = None
-    bgm_clip = None
-    try:
-        voice_clip = _fit_audio_to_target(voice_path, TARGET_DURATION).volumex(1.15)
-        bgm_clip = _fit_audio_to_target(bgm_path, TARGET_DURATION).volumex(0.22)
-        video = video.set_audio(CompositeAudioClip([voice_clip, bgm_clip]))
-    except Exception as e:
-        print("Audio mix fallback:", e)
-
-    video.write_videofile(
-        output_mp4,
-        fps=FPS,
-        codec="libx264",
-        audio_codec="aac",
-        preset="ultrafast",
-        threads=2,
-        logger=None,
-    )
-
-    for c in clips:
-        c.close()
-    if voice_clip is not None:
-        voice_clip.close()
-    if bgm_clip is not None:
-        bgm_clip.close()
-    video.close()
-
-    drive_link, youtube_url = upload_outputs(output_mp4, topic, title, score)
-    summary = {
-        "topic": topic,
-        "title": title,
-        "score": f"{score}/100",
-        "output_file": os.path.abspath(output_mp4),
-        "drive_link": drive_link,
-        "youtube_url": youtube_url,
-    }
-    with open("latest_run_summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
-    print("Pipeline complete:", json.dumps(summary, ensure_ascii=False))
-    return summary
-
-
-if __name__ == "__main__":
-    run_loop()
+    if creds is None and cid and csec and rtok:
+        try:
+            creds = Credentials(
+                token=None,
+                refresh_token=rtok,
+                token_uri="https://oauth2.googl
