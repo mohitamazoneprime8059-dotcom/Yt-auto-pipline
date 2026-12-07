@@ -457,8 +457,8 @@ def render_video(scenes, vo_path, bgm_path, out_mp4="final_short.mp4"):
     print("STEP 5: Rendering 9:16 1080x1920 Video", flush=True)
     shot_order = [i % len(scenes) for i in range(TOTAL_SHOTS)]
     clips = [_shot_clip(scenes[shot_order[i]], i) for i in range(TOTAL_SHOTS)]
-    vid = concatenate_videoclips(clips, method="chain").set_duration(TARGET_DURATION)
-     vc = _fit_aud(vo_path, TARGET_DURATION).volumex(1.25)
+        vid = concatenate_videoclips(clips, method="chain").set_duration(TARGET_DURATION)
+    vc = _fit_aud(vo_path, TARGET_DURATION).volumex(1.25)
     bc = _fit_aud(bgm_path, TARGET_DURATION).volumex(0.18)
     try:
         vid = vid.set_audio(CompositeAudioClip([vc, bc]))
@@ -472,6 +472,7 @@ def render_video(scenes, vo_path, bgm_path, out_mp4="final_short.mp4"):
     if not os.path.exists(out_mp4) or os.path.getsize(out_mp4) < 5000:
         raise RuntimeError("Video output empty")
     return out_mp4
+
 
 
 def _creds_from_b64(b64, cid, csec, rtok, scopes):
