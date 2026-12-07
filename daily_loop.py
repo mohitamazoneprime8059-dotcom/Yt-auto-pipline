@@ -402,4 +402,55 @@ def _yt_creds():
     csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
     rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
     b64 = os.environ.get("YT_TOKEN_B64", "").strip()
-    creds = _creds_from_b64(b64, cid, csec, rtok, scopes) i
+    creds = _creds_from_b64(b64, cid, csec, rtok, scopes) if b64 else None
+    if (not creds or not getattr(creds, "refresh_token", None)) and cid and csec and rtok:
+        creds = Credentials(token=None, refresh_token=rtok, token_uri="https://oauth2.googleapis.com/token", client_id=cid, client_secret=csec, scopes=scopes)
+    if creds and (getattr(creds, "expired", False) or not getattr(creds, "token", None)) and getattr(creds, "refresh_token", None):
+        try:
+            creds.refresh(Request())
+        except Exception as e:
+            print("YT refresh error:", e, flush=True)
+            return None
+    return creds if (creds and getattr(creds, "valid", False)) else None
+
+
+def upload_yt(out_mp4, topic, title):
+    print("STEP 6: Upload", flush=True)
+    if os.environ.get("ENABLE_YOUTUBE_UPLOAD", "").strip().lower() == "false":
+        print("YT upload disabled", flush=True)
+        return None
+    creds = _yt_creds()
+    if not creds:
+        print("YT creds invalid/missing -> video saved locally as", os.path.abspath(out_mp4), flush=True)
+        return None
+    yt = build("youtube", "v3", credentials=creds)
+    body = {"snippet": {"title": title[:95], "description": f"{topic}\n\n#shorts #hindistory", "tags": ["shorts", "hindistory"], "categoryId": "24"}, "status": {"privacyStatus": os.environ.get("YT_PRIVACY", "private").strip() or "private"}}
+    res = yt.videos().insert(part="snippet,status", body=body, media_body=MediaFileUpload(out_mp4, mimetype="video/mp4", resumable=True)).execute()
+    url = f"https://www.youtube.com/watch?v={res['id']}" if res.get("id") else None
+    print("YT URL:", url, flush=True)
+    return url
+
+
+def run_loop(output_mp4="final_short.mp4", **kwargs):
+    client = get_client()
+    title, story, topic = guard("Story", lambda: get_story(client))
+    lines = [s.strip() for s in re.split(r"[।.!?]+", story) if len(s.strip()) > 3] or [story]
+    print(f"Topic: {topic} | {TARGET_DURATION}s | {TOTAL_SHOTS} shots | {SCENE_COUNT} scenes", flush=True)
+    scenes = get_scenes(client, topic, lines)
+    vo = guard("Voice", lambda: get_voice(story))
+    bgm = guard("BGM", lambda: get_bgm())
+    guard("Render", lambda: render_video(scenes, vo, bgm, output_mp4))
+    try:
+        yt_url = guard("YouTube", lambda: upload_yt(output_mp4, topic, title), tries=2)
+    except Exception as e:
+        print("YouTube upload skipped after retry:", e, flush=True)
+        yt_url = None
+    summary = {"topic": topic, "title": title, "duration": TARGET_DURATION, "shots": TOTAL_SHOTS, "scenes": SCENE_COUNT, "file": os.path.abspath(output_mp4), "youtube_url": yt_url}
+    with open("latest_run_summary.json", "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+    print("Pipeline complete:", json.dumps(summary, ensure_ascii=False), flush=True)
+    return summary
+
+
+if __name__ == "__main__":
+    run_loop()
