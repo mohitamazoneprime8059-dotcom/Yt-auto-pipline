@@ -529,28 +529,3 @@ def _load_google_creds(scopes):
     return creds if (creds and getattr(creds, "valid", False)) else None
 
 
-def upload_outputs(output_mp4, topic, title, score):
-    drive_link = None
-    youtube_url = None
-    scopes = [
-        "https://www.googleapis.com/auth/drive.file",
-        "https://www.googleapis.com/auth/youtube.upload",
-    ]
-    creds = _load_google_creds(scopes)
-    if creds is None:
-        print("Upload skipped: valid Google credentials not found in environment/files.")
-        return drive_link, youtube_url
-
-    folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
-    try:
-        drive_service = build("drive", "v3", credentials=creds)
-        if not folder_id:
-            res = (
-                drive_service.files()
-                .list(
-                    q=(
-                        "name='YT_Auto_Assets' "
-                        "and mimeType='application/vnd.google-apps.folder' "
-                        "and trashed=false"
-                    ),
-    
