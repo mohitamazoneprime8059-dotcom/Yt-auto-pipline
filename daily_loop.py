@@ -9,9 +9,12 @@ import random
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 import wave
+
+print("DAILY_LOOP_V2 BOOTING")
 
 for pkg in [
     "numpy",
@@ -106,6 +109,23 @@ STYLE_ANCHORS = [
 ]
 
 
+def _guard_retry(step_name, fn, retries=3, delay_sec=2.0):
+    last_err = None
+    for attempt in range(1, retries + 1):
+        try:
+            print(f"[GUARD] {step_name} -> attempt {attempt}/{retries}")
+            res = fn()
+            if res is not None:
+                return res
+            raise RuntimeError(f"{step_name} returned empty result")
+        except Exception as e:
+            last_err = e
+            print(f"[GUARD-RETRY] {step_name} failed on attempt {attempt}: {e}")
+            if attempt < retries:
+                time.sleep(delay_sec * attempt)
+    raise RuntimeError(f"[GUARD-STOP] {step_name} failed after {retries} attempts: {last_err}")
+
+
 def _get_genai_client():
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
@@ -118,7 +138,7 @@ def _get_genai_client():
 
 
 def get_story(client=None):
-    print("SCRIPT STARTED")
+    print("STEP 1: Generating story")
     if client is None:
         client = _get_genai_client()
     fb_title, fb_story = random.choice(FALLBACK_STORIES)
@@ -182,7 +202,7 @@ def generate_scene_prompts(client, topic, sentences):
             )
             res = client.models.generate_content(model="gemini-2.5-flash", contents=q)
             raw_prompts = [
-                re.sub(r"^[0-9.\-*#\\s]+", "", line).strip()
+                re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
                 for line in (res.text or "").splitlines()
                 if len(line.strip()) > 15
             ]
@@ -223,7 +243,7 @@ def _polish_visual(img):
     return img
 
 
-def _download_rgb_image(url, timeout=40):
+def _download_rgb_image(url, timeout=30):
     req = urllib.request.Request(
         url,
         headers={
@@ -312,58 +332,65 @@ def build_rich_painterly_scene(shot_idx, caption):
     return _polish_visual(img.filter(ImageFilter.GaussianBlur(0.5)))
 
 
-def generate_scene_images(client, topic, sentences):
-    prompts = generate_scene_prompts(client, topic, sentences)
+def _generate_single_scene(client, topic, idx, prompt):
     cw = int(FRAME_W * 1.3)
     ch = int(FRAME_H * 1.3)
-    scene_bases = []
+    img = None
+    short_q = urllib.parse.quote(prompt[:340])
+    seed_val = idx * 104729 + len(topic)
 
-    for idx, prompt in enumerate(prompts):
-        img = None
-        short_q = urllib.parse.quote(prompt[:340])
-        seed_val = idx * 104729 + len(topic)
+    candidates = [
+        ("Pollinations-flux", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val}&model=flux&nologo=true"),
+        ("Pollinations-flux-realism", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val+1}&model=flux-realism&nologo=true"),
+        ("Pollinations-turbo", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val+2}&model=turbo&nologo=true"),
+        ("Pollinations-any-dark", f"https://image.pollinations.ai/prompt/{urllib.parse.quote('cinematic 2D mythic art ' + topic[:80])}?width=768&height=1344&seed={seed_val+3}&nologo=true"),
+        ("Pollinations-mystery-alt", f"https://image.pollinations.ai/prompt/{urllib.parse.quote('ancient mysterious temple glowing portal 2D painting')}&width=768&height=1344&seed={seed_val+4}&nologo=true"),
+    ]
 
-        candidates = [
-            ("Pollinations-flux", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val}&model=flux&nologo=true"),
-            ("Pollinations-flux-realism", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val+1}&model=flux-realism&nologo=true"),
-            ("Pollinations-turbo", f"https://image.pollinations.ai/prompt/{short_q}?width=768&height=1344&seed={seed_val+2}&model=turbo&nologo=true"),
-            ("Pollinations-any-dark", f"https://image.pollinations.ai/prompt/{urllib.parse.quote('cinematic 2D mythic art ' + topic[:80])}?width=768&height=1344&seed={seed_val+3}&nologo=true"),
-            ("Pollinations-mystery-alt", f"https://image.pollinations.ai/prompt/{urllib.parse.quote('ancient mysterious temple glowing portal 2D painting')}&width=768&height=1344&seed={seed_val+4}&nologo=true"),
-        ]
+    for label, url in candidates:
+        try:
+            cand = _download_rgb_image(url, timeout=30)
+            img = _polish_visual(cand.resize((cw, ch), Image.Resampling.LANCZOS))
+            print(f"Scene {idx + 1}: Image generated via {label}")
+            break
+        except Exception as e:
+            print(f"Scene {idx + 1} ({label}) skip:", e)
 
-        for label, url in candidates:
+    if img is None and client is not None:
+        for model_name in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
             try:
-                cand = _download_rgb_image(url, timeout=35)
-                img = _polish_visual(cand.resize((cw, ch), Image.Resampling.LANCZOS))
-                print(f"Scene {idx + 1}: Image generated via {label}")
-                break
+                res = client.models.generate_images(
+                    model=model_name,
+                    prompt=prompt,
+                    config={"number_of_images": 1, "aspect_ratio": "9:16"},
+                )
+                if res.generated_images:
+                    raw_bytes = res.generated_images[0].image.image_bytes
+                    cand = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+                    if _is_valid_image(cand):
+                        img = _polish_visual(cand.resize((cw, ch), Image.Resampling.LANCZOS))
+                        print(f"Scene {idx + 1}: Image generated via {model_name}")
+                        break
             except Exception as e:
-                print(f"Scene {idx + 1} ({label}) skip:", e)
+                print(f"Scene {idx + 1} ({model_name}) skip:", e)
 
-        if img is None and client is not None:
-            for model_name in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
-                try:
-                    res = client.models.generate_images(
-                        model=model_name,
-                        prompt=prompt,
-                        config={"number_of_images": 1, "aspect_ratio": "9:16"},
-                    )
-                    if res.generated_images:
-                        raw_bytes = res.generated_images[0].image.image_bytes
-                        cand = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-                        if _is_valid_image(cand):
-                            img = _polish_visual(cand.resize((cw, ch), Image.Resampling.LANCZOS))
-                            print(f"Scene {idx + 1}: Image generated via {model_name}")
-                            break
-                except Exception as e:
-                    print(f"Scene {idx + 1} ({model_name}) skip:", e)
+    if img is None:
+        print(f"Scene {idx + 1}: Using rich painterly 2D scene fallback")
+        img = build_rich_painterly_scene(idx, prompt)
 
-        if img is None:
-            print(f"Scene {idx + 1}: Using rich painterly 2D scene fallback")
-            img = build_rich_painterly_scene(idx, prompt)
+    arr = np.asarray(img, dtype=np.uint8)
+    if arr.ndim != 3 or arr.shape[0] < 100 or arr.shape[1] < 100:
+        raise RuntimeError(f"Scene {idx + 1} invalid array")
+    return arr
 
-        scene_bases.append(np.asarray(img, dtype=np.uint8))
 
+def generate_scene_images(client, topic, sentences):
+    print("STEP 2: Generating 4 scene images with guardrail retries")
+    prompts = generate_scene_prompts(client, topic, sentences)
+    scene_bases = []
+    for idx, prompt in enumerate(prompts):
+        arr = _guard_retry(f"Scene-{idx + 1}", lambda c=client, tp=topic, i=idx, pr=prompt: _generate_single_scene(c, tp, i, pr), retries=2, delay_sec=1.5)
+        scene_bases.append(arr)
     return scene_bases
 
 
@@ -378,6 +405,7 @@ async def _synthesize_voice_async(text, voice, rate, out_path):
 
 
 def generate_voiceover(story_text, out_mp3="voiceover.mp3"):
+    print("STEP 3: Generating voiceover")
     for provider, param1, param2 in VOICE_CHAIN:
         if provider == "edge":
             try:
@@ -423,6 +451,7 @@ def generate_voiceover(story_text, out_mp3="voiceover.mp3"):
 
 
 def generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION):
+    print("STEP 4: Generating background music")
     sr = 24000
     samples = int(duration * sr)
     t = np.linspace(0.0, duration, samples, endpoint=False)
@@ -496,4 +525,17 @@ def _refresh_if_needed(creds):
             creds.refresh(Request())
         except Exception as e:
             print("Token refresh warning:", e)
-    return creds if (creds and getattr(creds, "valid", False)) else No
+    return creds if (creds and getattr(creds, "valid", False)) else None
+
+
+def _build_oauth_creds(token_val, refresh_val, client_id_val, client_secret_val, scopes):
+    token_endpoint = "https://" + "oauth2.googleapis.com/token"
+    return Credentials(token=token_val, refresh_token=refresh_val, token_uri=token_endpoint, client_id=client_id_val, client_secret=client_secret_val, scopes=scopes)
+
+
+def _load_youtube_creds():
+    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
+    creds = None
+    cid = os.environ.get("YT_CLIENT_ID", "").strip()
+    csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
+    rtok = os.environ.get("YT_REFRESH_TOKEN
