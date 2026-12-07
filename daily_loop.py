@@ -510,6 +510,7 @@ def _refresh_if_needed(creds):
 def _load_youtube_creds():
     scopes = ["https://www.googleapis.com/auth/youtube.upload"]
     creds = None
+    token_url = "https://" + "oauth2.googleapis.com/token"
 
     cid = os.environ.get("YT_CLIENT_ID", "").strip()
     csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
@@ -529,7 +530,7 @@ def _load_youtube_creds():
                     creds = Credentials(
                         token=getattr(creds, "token", None),
                         refresh_token=getattr(creds, "refresh_token", None) or rtok,
-                        token_uri="https://oauth2.googleapis.com/token",
+                        token_uri=token_url,
                         client_id=cid,
                         client_secret=csec or getattr(creds, "client_secret", None),
                         scopes=scopes,
@@ -543,4 +544,4 @@ def _load_youtube_creds():
             creds = Credentials(
                 token=None,
                 refresh_token=rtok,
-                token_uri="https://oauth2.googl
+                
