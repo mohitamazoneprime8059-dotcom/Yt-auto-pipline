@@ -44,7 +44,7 @@ from moviepy.editor import (
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 TARGET_DURATION = 40.0
-TOTAL_SHOTS = 35
+TOTAL_SHOTS = 12
 SHOT_DURATION = TARGET_DURATION / TOTAL_SHOTS
 FPS = 24
 FRAME_W = 1080
@@ -96,8 +96,8 @@ FALLBACK_STORIES = [
 ]
 
 MOTIONS = [
-    (1.04, 1.22, 0.50, 0.48, 0.50, 0.45),
-    (1.22, 1.05, 0.52, 0.47, 0.48, 0.50),
+    (1.04, 1.20, 0.50, 0.48, 0.50, 0.45),
+    (1.20, 1.04, 0.52, 0.47, 0.48, 0.50),
 ]
 
 STYLE_ANCHORS = [
@@ -130,7 +130,7 @@ def get_story(client=None):
             contents="Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. Only plain topic titles, one per line, no numbers, no bullets.",
         )
         ideas = [
-            re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
+            re.sub(r"^[0-9.\-*#\\s]+", "", line).strip()
             for line in (ideas_res.text or "").splitlines()
             if len(line.strip()) > 5
         ]
@@ -174,7 +174,7 @@ def generate_scene_prompts(client, topic, sentences):
             )
             res = client.models.generate_content(model="gemini-2.5-flash", contents=q)
             raw_prompts = [
-                re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
+                re.sub(r"^[0-9.\-*#\\s]+", "", line).strip()
                 for line in (res.text or "").splitlines()
                 if len(line.strip()) > 15
             ]
@@ -491,4 +491,4 @@ def _build_oauth_creds(token_val, refresh_val, client_id_val, client_secret_val,
 def _load_youtube_creds():
     scopes = ["https://www.googleapis.com/auth/youtube.upload"]
     creds = None
-    cid = 
+    cid = os
