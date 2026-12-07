@@ -43,16 +43,17 @@ from moviepy.editor import (
 )
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
-TARGET_DURATION = 40.0
-TOTAL_SHOTS = 12
+TARGET_DURATION = 25.0
+TOTAL_SHOTS = 6
 SHOT_DURATION = TARGET_DURATION / TOTAL_SHOTS
+SCENE_COUNT = 4
 FPS = 24
 FRAME_W = 1080
 FRAME_H = 1920
 
 VOICE_CHAIN = [
-    ("edge", "hi-IN-MadhurNeural", "+4%"),
-    ("edge", "hi-IN-SwaraNeural", "+4%"),
+    ("edge", "hi-IN-MadhurNeural", "+3%"),
+    ("edge", "hi-IN-SwaraNeural", "+3%"),
     ("edge", "hi-IN-MadhurNeural", "+0%"),
     ("edge", "hi-IN-SwaraNeural", "+0%"),
     ("edge", "en-IN-PrabhatNeural", "+2%"),
@@ -82,7 +83,6 @@ FALLBACK_STORIES = [
         "भारत के एक प्राचीन मंदिर के नीचे आज भी एक रहस्यमयी दरवाज़ा बंद है जिसे कोई नहीं खोल पाया। "
         "सदियों पहले ऋषियों ने वहां असीम ऊर्जा को छिपाया था। "
         "जो भी उस द्वार के पास गया वहां अचानक तेज़ हवाएं चलने लगीं। "
-        "आधुनिक तकनीक भी उस दीवार के पार कुछ नहीं देख सकी। "
         "जब समय का चक्र पूरा होगा तब यह द्वार खुद खुलेगा।",
     ),
     (
@@ -90,14 +90,14 @@ FALLBACK_STORIES = [
         "एक पुराने खंडहर के पास हर रात ठीक बारह बजे एक घंटी की आवाज़ सुनाई देती है। "
         "आसपास कोई मंदिर या इंसान मौजूद नहीं है फिर भी वह गूंज साफ आती है। "
         "गांव के बुजुर्ग कहते हैं यह किसी अनदेखे समय का संकेत है। "
-        "जो भी आधी रात को वहां गया उसका अनुभव हमेशा के लिए बदल गया। "
         "आज भी इस आवाज़ का असली कारण कोई नहीं जान पाया।",
     ),
 ]
 
 MOTIONS = [
-    (1.04, 1.20, 0.50, 0.48, 0.50, 0.45),
-    (1.20, 1.04, 0.52, 0.47, 0.48, 0.50),
+    (1.04, 1.18, 0.50, 0.48, 0.50, 0.45),
+    (1.18, 1.04, 0.52, 0.47, 0.48, 0.50),
+    (1.05, 1.20, 0.48, 0.50, 0.52, 0.46),
 ]
 
 STYLE_ANCHORS = [
@@ -118,6 +118,7 @@ def _get_genai_client():
 
 
 def get_story(client=None):
+    print("SCRIPT STARTED")
     if client is None:
         client = _get_genai_client()
     fb_title, fb_story = random.choice(FALLBACK_STORIES)
@@ -136,10 +137,10 @@ def get_story(client=None):
         ]
         if ideas:
             topic = random.choice(ideas)
-        prompt = f"Write a gripping 100-word Hindi YouTube Shorts narration on '{topic}' with short sentences ending in '।'. No emojis, no markdown, no scene notes."
+        prompt = f"Write a gripping 65-word Hindi 25-second YouTube Shorts narration on '{topic}' with short sentences ending in '।'. No emojis, no markdown, no scene notes."
         res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
         txt = re.sub(r"[*#\\[\\]()]", "", res.text or "").strip()
-        if len(txt.split()) >= 40:
+        if len(txt.split()) >= 25:
             return f"{topic[:55]} #shorts #hindistory", txt, topic
     except Exception as e:
         print("Gemini fallback:", e)
@@ -147,11 +148,12 @@ def get_story(client=None):
 
 
 def _enrich_scene_prompt(raw_prompt, topic, sentence, shot_idx):
-    angles = ["wide establishing shot", "low-angle heroic shot", "medium dramatic shot"]
+    angles = ["wide establishing shot", "low-angle heroic shot", "medium dramatic shot", "close atmospheric shot"]
     lights = [
         "golden rim light with deep shadow contrast",
         "moonlit mist with glowing ember highlights",
         "sacred amber rays piercing dark clouds",
+        "warm lantern glow in deep shadows",
     ]
     angle = angles[shot_idx % len(angles)]
     light = lights[shot_idx % len(lights)]
@@ -161,16 +163,22 @@ def _enrich_scene_prompt(raw_prompt, topic, sentence, shot_idx):
 
 
 def generate_scene_prompts(client, topic, sentences):
-    count = min(6, max(4, len(sentences)))
-    selected = sentences[:count]
+    count = SCENE_COUNT
+    part_lines = []
+    for i in range(count):
+        if i < len(sentences):
+            part_lines.append(sentences[i])
+        else:
+            part_lines.append(sentences[-1] if sentences else topic)
+
     raw_prompts = []
     if client is not None:
         try:
             q = (
-                f"Topic: {topic}\nLines: {selected}\n"
-                f"Write {count} detailed visual 2D scene prompts in English. "
+                f"Topic: {topic}\nScene Lines: {part_lines}\n"
+                f"Write {count} detailed visual 2D scene prompts in English for a 25-second video. "
                 "Each prompt must describe character appearance/clothing/expression, background setting, and dramatic atmosphere. "
-                "Keep character consistency across shots. Output only one prompt per line, no numbers, no bullets."
+                "Keep character consistency across all 4 scenes. Output only one prompt per line, no numbers, no bullets."
             )
             res = client.models.generate_content(model="gemini-2.5-flash", contents=q)
             raw_prompts = [
@@ -180,12 +188,14 @@ def generate_scene_prompts(client, topic, sentences):
             ]
         except Exception as e:
             print("Scene prompt fallback:", e)
+
     if len(raw_prompts) < count:
         raw_prompts = [
-            f"Expressive main character in scene for '{s}' around '{topic}', detailed attire, dramatic surroundings, flying dust and atmospheric light"
-            for s in selected
+            f"Expressive main character in scene for '{part_lines[i]}' around '{topic}', detailed attire, dramatic surroundings, flying dust and atmospheric light"
+            for i in range(count)
         ]
-    enriched = [_enrich_scene_prompt(raw_prompts[i], topic, selected[i], i) for i in range(count)]
+
+    enriched = [_enrich_scene_prompt(raw_prompts[i], topic, part_lines[i], i) for i in range(count)]
     for idx, ep in enumerate(enriched):
         print(f"Scene {idx + 1} Prompt: {ep}")
     return enriched
@@ -213,7 +223,7 @@ def _polish_visual(img):
     return img
 
 
-def _download_rgb_image(url, timeout=45):
+def _download_rgb_image(url, timeout=40):
     req = urllib.request.Request(
         url,
         headers={
@@ -232,7 +242,7 @@ def _download_rgb_image(url, timeout=45):
 def build_rich_painterly_scene(shot_idx, caption):
     seed = shot_idx * 7919 + sum(ord(c) for c in caption)
     rng = random.Random(seed)
-    top_c, bot_c, acc_c, fg_c = THEMES[(shot_idx // 4) % len(THEMES)]
+    top_c, bot_c, acc_c, fg_c = THEMES[(shot_idx // 2) % len(THEMES)]
 
     cw = int(FRAME_W * 1.3)
     ch = int(FRAME_H * 1.3)
@@ -323,7 +333,7 @@ def generate_scene_images(client, topic, sentences):
 
         for label, url in candidates:
             try:
-                cand = _download_rgb_image(url, timeout=40)
+                cand = _download_rgb_image(url, timeout=35)
                 img = _polish_visual(cand.resize((cw, ch), Image.Resampling.LANCZOS))
                 print(f"Scene {idx + 1}: Image generated via {label}")
                 break
@@ -416,15 +426,16 @@ def generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION):
     sr = 24000
     samples = int(duration * sr)
     t = np.linspace(0.0, duration, samples, endpoint=False)
-    pulse = 0.55 + 0.45 * np.sin(2.0 * math.pi * 1.5 * t)
-    pad1 = 0.045 * np.sin(2.0 * math.pi * 110.0 * t + 0.3 * np.sin(2.0 * math.pi * 0.25 * t))
-    pad2 = 0.030 * np.sin(2.0 * math.pi * 164.81 * t)
-    sub = 0.050 * np.sin(2.0 * math.pi * 55.0 * t)
-    chime_env = np.exp(-((t % 4.0) ** 2) / 0.18)
-    chime = 0.025 * chime_env * np.sin(2.0 * math.pi * 440.0 * t)
+    breath = 0.65 + 0.35 * np.sin(2.0 * math.pi * 0.45 * t)
+    warm_root = 0.055 * np.sin(2.0 * math.pi * 110.0 * t + 0.25 * np.sin(2.0 * math.pi * 0.2 * t))
+    fifth = 0.038 * np.sin(2.0 * math.pi * 164.81 * t)
+    octave_soft = 0.024 * np.sin(2.0 * math.pi * 220.0 * t + 0.15 * np.sin(2.0 * math.pi * 0.35 * t))
+    sub_bass = 0.055 * np.sin(2.0 * math.pi * 55.0 * t)
+    bell_env = np.exp(-((t % 5.0) ** 2) / 0.22)
+    bell = 0.022 * bell_env * np.sin(2.0 * math.pi * 329.63 * t)
     fade_in = np.clip(t / 1.5, 0.0, 1.0)
     fade_out = np.clip((duration - t) / 2.0, 0.0, 1.0)
-    mix = (pulse * (pad1 + pad2 + sub) + chime) * fade_in * fade_out
+    mix = (breath * (warm_root + fifth + octave_soft) + sub_bass + bell) * fade_in * fade_out
     pcm = (np.clip(mix, -1.0, 1.0) * 32767).astype(np.int16)
     wav_tmp = "bgm_temp.wav"
     with wave.open(wav_tmp, "wb") as wf:
@@ -432,7 +443,12 @@ def generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION):
         wf.setsampwidth(2)
         wf.setframerate(sr)
         wf.writeframes(pcm.tobytes())
-    subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, "-c:a", "libmp3lame", "-b:a", "128k", out_mp3], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", wav_tmp, "-af", "lowpass=f=2400", "-c:a", "libmp3lame", "-b:a", "192k", out_mp3],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
     if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 500:
         print("Background music generated:", out_mp3)
         return out_mp3
@@ -480,15 +496,4 @@ def _refresh_if_needed(creds):
             creds.refresh(Request())
         except Exception as e:
             print("Token refresh warning:", e)
-    return creds if (creds and getattr(creds, "valid", False)) else None
-
-
-def _build_oauth_creds(token_val, refresh_val, client_id_val, client_secret_val, scopes):
-    token_endpoint = "https://" + "oauth2.googleapis.com/token"
-    return Credentials(token=token_val, refresh_token=refresh_val, token_uri=token_endpoint, client_id=client_id_val, client_secret=client_secret_val, scopes=scopes)
-
-
-def _load_youtube_creds():
-    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
-    creds = None
-    cid = os
+    return creds if (creds and getattr(creds, "valid", False)) else No
