@@ -44,7 +44,7 @@ from moviepy.editor import (
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 TARGET_DURATION = 40.0
-TOTAL_SHOTS = 80
+TOTAL_SHOTS = 35
 SHOT_DURATION = TARGET_DURATION / TOTAL_SHOTS
 FPS = 24
 FRAME_W = 1080
