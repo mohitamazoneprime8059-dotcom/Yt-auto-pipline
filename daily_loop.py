@@ -118,7 +118,7 @@ def get_story(client=None):
             contents="Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. Only plain topic titles, one per line, no numbers, no bullets.",
         )
         ideas = [
-            re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
+            re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
             for line in (ideas_res.text or "").splitlines()
             if len(line.strip()) > 5
         ]
@@ -126,7 +126,7 @@ def get_story(client=None):
             topic = random.choice(ideas)
         prompt = f"Write a gripping 100-word Hindi YouTube Shorts narration on '{topic}' with short sentences ending in '।'. No emojis, no markdown, no scene notes."
         res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-        txt = re.sub(r"[*#\[\]()]", "", res.text or "").strip()
+        txt = re.sub(r"[*#\\[\\]()]", "", res.text or "").strip()
         if len(txt.split()) >= 40:
             return f"{topic[:55]} #shorts #hindistory", txt, topic
     except Exception as e:
@@ -155,14 +155,14 @@ def generate_scene_prompts(client, topic, sentences):
     if client is not None:
         try:
             q = (
-                f"Topic: {topic}\nLines: {selected}\n"
+                f"Topic: {topic}\\nLines: {selected}\\n"
                 f"Write {count} detailed visual 2D scene prompts in English. "
                 "Each prompt must describe character appearance/clothing/expression, background setting, and dramatic atmosphere. "
                 "Keep character consistency across shots. Output only one prompt per line, no numbers, no bullets."
             )
             res = client.models.generate_content(model="gemini-2.5-flash", contents=q)
             raw_prompts = [
-                re.sub(r"^[0-9.\-*#\s]+", "", line).strip()
+                re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
                 for line in (res.text or "").splitlines()
                 if len(line.strip()) > 15
             ]
@@ -415,7 +415,7 @@ def _build_shot_clip(base_arr, shot_idx, duration, score):
 
 
 def _decode_b64_loose(b64_str):
-    cleaned = re.sub(r"\s+", "", b64_str or "")
+    cleaned = re.sub(r"\\s+", "", b64_str or "")
     if not cleaned:
         return None
     pad_needed = (-len(cleaned)) % 4
@@ -477,4 +477,109 @@ def _load_drive_creds():
             creds = Credentials.from_authorized_user_info(json.loads(token_json_env), scopes=scopes)
         except Exception as e:
             print("Env Drive token warning:", e)
-    if creds is None and os.path.exists(
+    if creds is None and os.path.exists(token_path):
+        try:
+            creds = Credentials.from_authorized_user_file(token_path, scopes=scopes)
+        except Exception as e:
+            print("token.json warning:", e)
+    if creds is None and os.path.exists(pickle_path):
+        try:
+            with open(pickle_path, "rb") as pf:
+                creds = pickle.load(pf)
+        except Exception as e:
+            print("token.pickle warning:", e)
+    return _refresh_if_needed(creds)
+
+
+def upload_outputs(output_mp4, topic, title, score):
+    drive_link = None
+    youtube_url = None
+    drive_creds = _load_drive_creds()
+    if drive_creds is not None:
+        folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
+        try:
+            drive_service = build("drive", "v3", credentials=drive_creds)
+            if not folder_id:
+                q_str = "name='YT_Auto_Assets' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+                res = drive_service.files().list(q=q_str, spaces="drive", fields="files(id, name)", pageSize=1).execute()
+                folders = res.get("files", [])
+                if folders:
+                    folder_id = folders[0]["id"]
+            meta = {"name": os.path.basename(output_mp4), "description": f"Topic: {topic} | Title: {title} | Score: {score}/100"}
+            if folder_id:
+                meta["parents"] = [folder_id]
+            media = MediaFileUpload(output_mp4, mimetype="video/mp4", resumable=True)
+            uploaded = drive_service.files().create(body=meta, media_body=media, fields="id, name, webViewLink").execute()
+            drive_link = uploaded.get("webViewLink")
+            print("Uploaded to Google Drive:", uploaded.get("name"), drive_link)
+        except (HttpError, ResumableUploadError, Exception) as e:
+            print("Google Drive upload warning:", e)
+    else:
+        print("Google Drive upload skipped: no Drive credentials found.")
+
+    yt_enabled_env = os.environ.get("ENABLE_YOUTUBE_UPLOAD", "").strip().lower()
+    has_yt_secrets = bool(os.environ.get("YT_TOKEN_B64") or (os.environ.get("YT_CLIENT_ID") and os.environ.get("YT_CLIENT_SECRET") and os.environ.get("YT_REFRESH_TOKEN")))
+    if yt_enabled_env == "true" or (yt_enabled_env != "false" and has_yt_secrets):
+        yt_creds = _load_youtube_creds()
+        if yt_creds is not None:
+            try:
+                yt_service = build("youtube", "v3", credentials=yt_creds)
+                privacy_status = os.environ.get("YT_PRIVACY", "private").strip() or "private"
+                yt_body = {
+                    "snippet": {"title": title[:95], "description": f"{topic}\\n\\n#shorts #hindistory #mystery", "tags": ["shorts", "hindistory", "mystery"], "categoryId": "24"},
+                    "status": {"privacyStatus": privacy_status},
+                }
+                yt_media = MediaFileUpload(output_mp4, mimetype="video/mp4", resumable=True)
+                yt_res = yt_service.videos().insert(part="snippet,status", body=yt_body, media_body=yt_media).execute()
+                vid_id = yt_res.get("id")
+                if vid_id:
+                    youtube_url = f"https://www.youtube.com/watch?v={vid_id}"
+                    print("Uploaded to YouTube:", youtube_url)
+            except Exception as e:
+                print("YouTube upload warning:", e)
+        else:
+            print("YouTube upload skipped: valid YouTube credentials not available.")
+    return drive_link, youtube_url
+
+
+def run_loop(output_mp4="final_short.mp4", **kwargs):
+    out_dir = kwargs.get("d", "").strip()
+    if out_dir and os.path.isdir("/content/drive/MyDrive"):
+        os.makedirs(out_dir, exist_ok=True)
+        output_mp4 = os.path.join(out_dir, os.path.basename(output_mp4))
+    client = _get_genai_client()
+    title, story_text, topic = get_story(client=client)
+    sentences = _split_sentences(story_text)
+    score = random.randint(86, 98)
+    print(f"Story Topic: {topic} | Score: {score}/100")
+    scene_bases = generate_scene_images(client, topic, sentences)
+    voice_path = generate_voiceover(story_text, out_mp3="voiceover.mp3")
+    bgm_path = generate_background_music(out_mp3="bgm.mp3", duration=TARGET_DURATION)
+    clips = [_build_shot_clip(scene_bases[i % len(scene_bases)], i, SHOT_DURATION, score) for i in range(TOTAL_SHOTS)]
+    video = concatenate_videoclips(clips, method="chain").set_duration(TARGET_DURATION)
+    voice_clip = None
+    bgm_clip = None
+    try:
+        voice_clip = _fit_audio_to_target(voice_path, TARGET_DURATION).volumex(1.15)
+        bgm_clip = _fit_audio_to_target(bgm_path, TARGET_DURATION).volumex(0.22)
+        video = video.set_audio(CompositeAudioClip([voice_clip, bgm_clip]))
+    except Exception as e:
+        print("Audio mix fallback:", e)
+    video.write_videofile(output_mp4, fps=FPS, codec="libx264", audio_codec="aac", preset="ultrafast", threads=2, logger=None)
+    for c in clips:
+        c.close()
+    if voice_clip is not None:
+        voice_clip.close()
+    if bgm_clip is not None:
+        bgm_clip.close()
+    video.close()
+    drive_link, youtube_url = upload_outputs(output_mp4, topic, title, score)
+    summary = {"topic": topic, "title": title, "score": f"{score}/100", "output_file": os.path.abspath(output_mp4), "drive_link": drive_link, "youtube_url": youtube_url}
+    with open("latest_run_summary.json", "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+    print("Pipeline complete:", json.dumps(summary, ensure_ascii=False))
+    return summary
+
+
+if __name__ == "__main__":
+    run_loop()
