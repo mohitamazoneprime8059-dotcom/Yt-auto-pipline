@@ -1,6 +1,6 @@
 import asyncio, base64, io, json, math, os, pickle, random, re, subprocess, sys, time, urllib.parse, urllib.request, wave
 
-print("DAILY_LOOP V3 STARTING", flush=True)
+print("DAILY_LOOP V4 STARTING", flush=True)
 for pkg in ["numpy", "Pillow", "moviepy==1.0.3", "edge-tts", "gTTS", "google-genai", "google-api-python-client", "google-auth", "google-auth-oauthlib"]:
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", pkg], check=False)
 
@@ -98,7 +98,7 @@ def get_scenes(client, topic, lines):
         url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(pr[:280])}?width=768&height=1344&seed={i*997+len(topic)}&model=flux&nologo=true"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=20) as resp:
                 im = Image.open(io.BytesIO(resp.read())).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
                 if float(np.std(np.asarray(im, np.float32))) >= 15.0:
                     arr = np.asarray(ImageEnhance.Contrast(im).enhance(1.15), np.uint8)
@@ -187,22 +187,47 @@ def render_video(scenes, vo_path, bgm_path, out_mp4="final_short.mp4"):
     return out_mp4
 
 
+def _creds_from_b64(b64, cid, csec, rtok, scopes):
+    cleaned = re.sub(r"\s+", "", b64 or "")
+    if not cleaned:
+        return None
+    raw = base64.b64decode(cleaned + ("=" * ((-len(cleaned)) % 4)))
+    try:
+        info = json.loads(raw.decode("utf-8"))
+        creds = Credentials.from_authorized_user_info(info, scopes=scopes)
+    except Exception:
+        try:
+            creds = pickle.loads(raw)
+        except Exception as e:
+            print("YT_TOKEN_B64 decode/unpickle skip:", e, flush=True)
+            return None
+    if cid and getattr(creds, "client_id", None) is None:
+        creds = Credentials(
+            token=getattr(creds, "token", None),
+            refresh_token=getattr(creds, "refresh_token", None) or rtok,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=cid,
+            client_secret=csec or getattr(creds, "client_secret", None),
+            scopes=scopes,
+        )
+    return creds
+
+
 def _yt_creds():
     scopes = ["https://www.googleapis.com/auth/youtube.upload"]
-    cid, csec, rtok, b64 = os.environ.get("YT_CLIENT_ID", "").strip(), os.environ.get("YT_CLIENT_SECRET", "").strip(), os.environ.get("YT_REFRESH_TOKEN", "").strip(), os.environ.get("YT_TOKEN_B64", "").strip()
-    creds = None
-    if b64:
-        raw = base64.b64decode(re.sub(r"\s+", "", b64) + ("=" * ((-len(re.sub(r"\s+", "", b64))) % 4)))
-        try:
-            creds = Credentials.from_authorized_user_info(json.loads(raw.decode("utf-8")), scopes=scopes)
-        except Exception:
-            creds = pickle.loads(raw)
-        if cid and getattr(creds, "client_id", None) is None:
-            creds = Credentials(token=getattr(creds, "token", None), refresh_token=getattr(creds, "refresh_token", None) or rtok, token_uri="https://oauth2.googleapis.com/token", client_id=cid, client_secret=csec or getattr(creds, "client_secret", None), scopes=scopes)
-    elif cid and csec and rtok:
+    cid = os.environ.get("YT_CLIENT_ID", "").strip()
+    csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
+    rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
+    b64 = os.environ.get("YT_TOKEN_B64", "").strip()
+    creds = _creds_from_b64(b64, cid, csec, rtok, scopes) if b64 else None
+    if (not creds or not getattr(creds, "refresh_token", None)) and cid and csec and rtok:
         creds = Credentials(token=None, refresh_token=rtok, token_uri="https://oauth2.googleapis.com/token", client_id=cid, client_secret=csec, scopes=scopes)
     if creds and (getattr(creds, "expired", False) or not getattr(creds, "token", None)) and getattr(creds, "refresh_token", None):
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except Exception as e:
+            print("YT refresh error:", e, flush=True)
+            return None
     return creds if (creds and getattr(creds, "valid", False)) else None
 
 
@@ -213,7 +238,7 @@ def upload_yt(out_mp4, topic, title):
         return None
     creds = _yt_creds()
     if not creds:
-        print("YT creds missing, skipping YT upload", flush=True)
+        print("YT creds invalid/missing -> video saved locally as", os.path.abspath(out_mp4), flush=True)
         return None
     yt = build("youtube", "v3", credentials=creds)
     body = {"snippet": {"title": title[:95], "description": f"{topic}\n\n#shorts #hindistory", "tags": ["shorts", "hindistory"], "categoryId": "24"}, "status": {"privacyStatus": os.environ.get("YT_PRIVACY", "private").strip() or "private"}}
@@ -232,7 +257,11 @@ def run_loop(output_mp4="final_short.mp4", **kwargs):
     vo = guard("Voice", lambda: get_voice(story))
     bgm = guard("BGM", lambda: get_bgm())
     guard("Render", lambda: render_video(scenes, vo, bgm, output_mp4))
-    yt_url = guard("YouTube", lambda: upload_yt(output_mp4, topic, title))
+    try:
+        yt_url = guard("YouTube", lambda: upload_yt(output_mp4, topic, title), tries=2)
+    except Exception as e:
+        print("YouTube upload skipped after retry:", e, flush=True)
+        yt_url = None
     summary = {"topic": topic, "title": title, "duration": TARGET_DURATION, "shots": TOTAL_SHOTS, "scenes": SCENE_COUNT, "file": os.path.abspath(output_mp4), "youtube_url": yt_url}
     with open("latest_run_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
@@ -242,4 +271,4 @@ def run_loop(output_mp4="final_short.mp4", **kwargs):
 
 if __name__ == "__main__":
     run_loop()
-            
+    
