@@ -1,12 +1,15 @@
-name: Daily YouTube Trend Pipeline
+name: Daily Video Loop
 
 on:
-  schedule:
-    - cron: "30 2 * * *"
   workflow_dispatch:
+  schedule:
+    - cron: "30 4 * * *"
+
+permissions:
+  contents: write
 
 jobs:
-  run-pipeline:
+  run-daily-video:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -18,20 +21,26 @@ jobs:
           python-version: "3.11"
 
       - name: Install FFmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
-      - name: Install Python dependencies
-        run: |
-          pip install google-api-python-client google-auth google-auth-httplib2 google-auth-oauthlib edge-tts pillow
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Run daily loop
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           YT_TOKEN_B64: ${{ secrets.YT_TOKEN_B64 }}
-          TREND_GEO: "IN"
-          YT_PRIVACY: "private"
+          TREND_GEO: IN
+          YT_PRIVACY: private
         run: python daily_loop.py
+
+      - name: Upload video artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-short-video
+          path: |
+            final_short.mp4
+            latest_run_summary.json
+          if-no-files-found: ignore
+          
