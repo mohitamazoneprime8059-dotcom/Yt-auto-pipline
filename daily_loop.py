@@ -461,7 +461,13 @@ def _apply_score_overlay(frame_img, score):
     font = _load_badge_font(34)
     label = f"VIRAL SCORE: {score}/100"
     box = [42, 56, 475, 122]
-    draw.rounded_rectangle(box, radius=18, fill=(12, 16, 28, 210), outline=(255, 200, 60, 240), width=3)
+    draw.rounded_rectangle(
+        box,
+        radius=18,
+        fill=(12, 16, 28, 210),
+        outline=(255, 200, 60, 240),
+        width=3,
+    )
     draw.text((66, 72), label, fill=(255, 230, 120, 255), font=font)
     return frame_img
 
@@ -539,11 +545,12 @@ def upload_outputs(output_mp4, topic, title, score):
     try:
         drive_service = build("drive", "v3", credentials=creds)
         if not folder_id:
-            res = drive_service.files().list(
-                q="name='YT_Auto_Assets' and mimeType='application/vnd.google-apps.folder' and trashed=false",
-                spaces="drive",
-                fields="files(id, name)",
-                pageSize=1,
-            ).execute()
-            folders = res.get("files", [])
-            if folders:
+            res = (
+                drive_service.files()
+                .list(
+                    q=(
+                        "name='YT_Auto_Assets' "
+                        "and mimeType='application/vnd.google-apps.folder' "
+                        "and trashed=false"
+                    ),
+    
