@@ -38,12 +38,14 @@ FRAME_W, FRAME_H = 1080, 1920
 SHOT_DURATION = TARGET_DURATION / max(TOTAL_SHOTS, 1)
 
 VOICES = [
+    ("edge", "hi-IN-MadhurNeural", "+3%"),
+    ("gtts", "hi", False),
     ("edge", "en-US-GuyNeural", "+2%"),
     ("edge", "en-IN-PrabhatNeural", "+2%"),
     ("edge", "en-US-AriaNeural", "+2%"),
     ("gtts", "en", False),
-    ("edge", "hi-IN-MadhurNeural", "+3%"),
-    ("gtts", "hi", False),
+]
+
 ]
 
 THEMES = [
@@ -62,24 +64,25 @@ MOTIONS = [
 
 FB_PACKS = [
     (
-        "5 Amazing Facts About Space #shorts #facts",
-        "Space",
-        "Did you know a single day on Venus lasts longer than its entire year? "
-        "Neutron stars can spin hundreds of times in just one second. "
-        "Saturn's moon Titan has liquid methane lakes and rivers. "
-        "And out in deep space, silence rules every galaxy. "
-        "Follow Fact Galaxy for more mind-blowing science facts!",
+        "अंतरिक्ष के 5 हैरान करने वाले तथ्य #shorts #facts",
+        "अंतरिक्ष",
+        "क्या आप जानते हैं कि शुक्र ग्रह पर एक दिन उसके पूरे साल से भी लंबा होता है? "
+        "न्यूट्रॉन तारे एक सेकंड में सैकड़ों बार घूम सकते हैं। "
+        "शनि के चांद टाइटन पर मीथेन की झीलें और नदियां हैं। "
+        "गहरे अंतरिक्ष में हर आकाशगंगा के बीच खामोशी छाई रहती है। "
+        "ऐसे ही कमाल के विज्ञान तथ्यों के लिए फैक्ट गैलेक्सी को फॉलो करें!",
     ),
     (
-        "Mind-Blowing Universe & Science Facts #shorts #space",
-        "Science & Space",
-        "A spoonful of neutron star material would weigh billions of tons on Earth. "
-        "Light from the Sun takes about eight minutes to reach us. "
-        "Jupiter is so massive that all other planets could fit inside it. "
-        "Every element in your body was forged inside ancient stars. "
-        "Subscribe to Fact Galaxy for daily space discoveries!",
+        "ब्रह्मांड और विज्ञान के अजब-गजब तथ्य #shorts #space",
+        "विज्ञान और अंतरिक्ष",
+        "न्यूट्रॉन तारे के एक चम्मच पदार्थ का वजन धरती पर अरबों टन हो सकता है। "
+        "सूरज की रोशनी को धरती तक पहुंचने में लगभग आठ मिनट लगते हैं। "
+        "बृहस्पति इतना विशाल है कि बाकी सभी ग्रह इसके अंदर समा सकते हैं। "
+        "हमारे शरीर का हर तत्व प्राचीन तारों के भीतर बना है। "
+        "रोज़ नई खोजों के लिए फैक्ट गैलेक्सी को सब्सक्राइब करें!",
     ),
 ]
+
 
 
 def guard(name, fn, tries=3):
@@ -120,23 +123,27 @@ def get_story(client):
     if client:
         try:
             r = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents="Give 3 short, accurate, verified science, space, universe, or technology YouTube Shorts topics in simple English. One per line, no numbers.",
-            )
-            ideas = [re.sub(r"^[0-9.\-*#\s]+", "", x).strip() for x in (r.text or "").splitlines() if len(x.strip()) > 4]
-            if ideas and not os.environ.get("VIDEO_TOPIC"):
-                topic = random.choice(ideas)
-            n = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=(
-                    f"Write an original, accurate, 30-second YouTube Shorts script in simple English on '{topic}' (~70 words total). "
-                    "Start with a strong 2-second curiosity hook, include 3 verified amazing facts, end with a memorable line and a short call to action for Fact Galaxy. "
-                    "Keep sentences short and distinct. No emojis, no markdown."
-                ),
-            )
-            txt = _clean_script(n.text or "")
-            if len(txt.split()) >= 25:
-                return f"{topic[:55]} | Fact Galaxy #shorts #facts", topic, txt
+                ta = getattr(inline, "data", None)
+            if data:
+                raw = base64.b64decode(data) if isinstance(data, str) else bytes(data)
+                im = Image.open(io.BytesIO(raw)).convert("RGB")
+                if _valid_pil(im):
+                    return im
+    return None
+
+
+def _try_gemini_image(client, prompt, cw, ch):
+    if client is None:
+        return None
+    for m in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
+        try:
+            res = client.models.generate_images(model=m, prompt=prompt, config={"number_of_images": 1, "aspect_ratio": "9:16"})
+            if getattr(res, "generated_images", None):
+                im = Image.open(io.BytesIO(res.generated_images[0].image.image_bytes)).convert("RGB")
+                if _valid_pil(im):
+                    return _fit_vertical_canvas(im, cw, ch)
+        except Exception as e:
+            print(f"Imag
         except Exception as e:
             print("Story fallback:", e, flush=True)
     return title_fb, topic, _clean_script(script_fb)
@@ -250,27 +257,7 @@ def _extract_gemini_inline_image(resp):
         content = getattr(cand, "content", None)
         for part in getattr(content, "parts", None) or []:
             inline = getattr(part, "inline_data", None)
-            data = getattr(inline, "data", None)
-            if data:
-                raw = base64.b64decode(data) if isinstance(data, str) else bytes(data)
-                im = Image.open(io.BytesIO(raw)).convert("RGB")
-                if _valid_pil(im):
-                    return im
-    return None
-
-
-def _try_gemini_image(client, prompt, cw, ch):
-    if client is None:
-        return None
-    for m in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
-        try:
-            res = client.models.generate_images(model=m, prompt=prompt, config={"number_of_images": 1, "aspect_ratio": "9:16"})
-            if getattr(res, "generated_images", None):
-                im = Image.open(io.BytesIO(res.generated_images[0].image.image_bytes)).convert("RGB")
-                if _valid_pil(im):
-                    return _fit_vertical_canvas(im, cw, ch)
-        except Exception as e:
-            print(f"Imagen skip ({m}): {e}", flush=True)
+            daen skip ({m}): {e}", flush=True)
     for gm in ["gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"]:
         try:
             res = client.models.generate_content(model=gm, contents=prompt, config={"response_modalities": ["IMAGE"]})
@@ -546,7 +533,8 @@ def upload_yt(out_mp4, topic, title):
 
 
 def run_loop(output_mp4="final_short.mp4", **kwargs):
-    client = get_client()
+                "description": f"{topic} — फैक्ट गैलेक्सी के प्रमाणित विज्ञान और अंतरिक्ष तथ्य।\n\n#shorts #facts #space #factgalaxy",
+
     title, topic, script = guard("Story", lambda: get_story(client))
     lines = [s.strip() for s in re.split(r"[.!?।]+", script) if len(s.strip()) > 3] or [script]
     print(f"Channel: Fact Galaxy | Topic: {topic} | {TARGET_DURATION}s | {TOTAL_SHOTS} shots | {SCENE_COUNT} scenes", flush=True)
