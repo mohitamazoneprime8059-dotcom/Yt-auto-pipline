@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 import wave
 
-print("DAILY_LOOP_V2 BOOTING")
+print("DAILY_LOOP BOOTING")
 
 for pkg in [
     "numpy",
@@ -151,7 +151,7 @@ def get_story(client=None):
             contents="Give 5 gripping Hindi YouTube Shorts story topics on mystery or mythology. Only plain topic titles, one per line, no numbers, no bullets.",
         )
         ideas = [
-            re.sub(r"^[0-9.\-*#\\s]+", "", line).strip()
+            re.sub(r"^[0-9.\\-*#\\s]+", "", line).strip()
             for line in (ideas_res.text or "").splitlines()
             if len(line.strip()) > 5
         ]
@@ -498,44 +498,4 @@ def _build_shot_clip(base_arr, shot_idx, duration):
 
     def make_frame(t):
         p = min(1.0, max(0.0, t / max(duration, 1e-5)))
-        z = z0 + (z1 - z0) * p
-        cx = px0 + (px1 - px0) * p
-        cy = py0 + (py1 - py0) * p
-        cw = min(sw, max(64, int(FRAME_W / z)))
-        ch = min(sh, max(64, int(FRAME_H / z)))
-        x0 = max(0, min(sw - cw, int(cx * sw - cw / 2)))
-        y0 = max(0, min(sh - ch, int(cy * sh - ch / 2)))
-        crop = Image.fromarray(base_arr[y0 : y0 + ch, x0 : x0 + cw]).resize((FRAME_W, FRAME_H), Image.Resampling.BILINEAR)
-        return np.asarray(crop, dtype=np.uint8)
-
-    return VideoClip(make_frame, duration=duration).set_fps(FPS)
-
-
-def _decode_b64_loose(b64_str):
-    cleaned = re.sub(r"\s+", "", b64_str or "")
-    if not cleaned:
-        return None
-    pad_needed = (-len(cleaned)) % 4
-    return base64.b64decode(cleaned + ("=" * pad_needed))
-
-
-def _refresh_if_needed(creds):
-    if creds and (getattr(creds, "expired", False) or not getattr(creds, "token", None)) and getattr(creds, "refresh_token", None):
-        try:
-            creds.refresh(Request())
-        except Exception as e:
-            print("Token refresh warning:", e)
-    return creds if (creds and getattr(creds, "valid", False)) else None
-
-
-def _build_oauth_creds(token_val, refresh_val, client_id_val, client_secret_val, scopes):
-    token_endpoint = "https://" + "oauth2.googleapis.com/token"
-    return Credentials(token=token_val, refresh_token=refresh_val, token_uri=token_endpoint, client_id=client_id_val, client_secret=client_secret_val, scopes=scopes)
-
-
-def _load_youtube_creds():
-    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
-    creds = None
-    cid = os.environ.get("YT_CLIENT_ID", "").strip()
-    csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
-    rtok = os.environ.get("YT_REFRESH_TOKEN
+        z = z0 + (z1 - 
