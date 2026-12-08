@@ -46,8 +46,6 @@ VOICES = [
     ("gtts", "en", False),
 ]
 
-]
-
 THEMES = [
     [(8, 14, 38), (28, 56, 118), (255, 194, 88)],
     [(12, 10, 34), (76, 26, 108), (92, 224, 255)],
@@ -84,7 +82,6 @@ FB_PACKS = [
 ]
 
 
-
 def guard(name, fn, tries=3):
     for i in range(1, tries + 1):
         try:
@@ -111,7 +108,7 @@ def _clean_script(txt):
         norm = re.sub(r"\s+", " ", p).strip()
         if norm and norm.lower() not in seen:
             seen.add(norm.lower())
-            deduped.append(norm if norm[-1] in ".!?" else norm + ".")
+            deduped.append(norm if norm[-1] in ".!?।" else norm + "।")
     deduped = deduped[:5] if len(deduped) > 5 else deduped
     return " ".join(deduped) if deduped else FB_PACKS[0][2]
 
@@ -123,27 +120,23 @@ def get_story(client):
     if client:
         try:
             r = client.models.generate_content(
-                ta = getattr(inline, "data", None)
-            if data:
-                raw = base64.b64decode(data) if isinstance(data, str) else bytes(data)
-                im = Image.open(io.BytesIO(raw)).convert("RGB")
-                if _valid_pil(im):
-                    return im
-    return None
-
-
-def _try_gemini_image(client, prompt, cw, ch):
-    if client is None:
-        return None
-    for m in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
-        try:
-            res = client.models.generate_images(model=m, prompt=prompt, config={"number_of_images": 1, "aspect_ratio": "9:16"})
-            if getattr(res, "generated_images", None):
-                im = Image.open(io.BytesIO(res.generated_images[0].image.image_bytes)).convert("RGB")
-                if _valid_pil(im):
-                    return _fit_vertical_canvas(im, cw, ch)
-        except Exception as e:
-            print(f"Imag
+                model="gemini-2.5-flash",
+                contents="विज्ञान, अंतरिक्ष, ब्रह्मांड या तकनीक पर यूट्यूब शॉर्ट्स के 3 छोटे और सटीक विषय सरल हिंदी में दें। हर लाइन में एक विषय, बिना नंबर के।",
+            )
+            ideas = [re.sub(r"^[0-9.\-*#\s]+", "", x).strip() for x in (r.text or "").splitlines() if len(x.strip()) > 4]
+            if ideas and not os.environ.get("VIDEO_TOPIC"):
+                topic = random.choice(ideas)
+            n = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=(
+                    f"'{topic}' विषय पर 30 सेकंड की यूट्यूब शॉर्ट्स स्क्रिप्ट सरल हिंदी में लिखें (लगभग 70 शब्द)। "
+                    "शुरुआत 2 सेकंड के दमदार हुक से करें, 3 रोचक तथ्य शामिल करें, और अंत में फैक्ट गैलेक्सी के लिए एक यादगार पंक्ति व छोटा कॉल-टू-एक्शन दें। "
+                    "वाक्य छोटे और स्पष्ट रखें। कोई इमोजी या मार्कडाउन न लिखें।"
+                ),
+            )
+            txt = _clean_script(n.text or "")
+            if len(txt.split()) >= 20:
+                return f"{topic[:50]} | फैक्ट गैलेक्सी #shorts #facts", topic, txt
         except Exception as e:
             print("Story fallback:", e, flush=True)
     return title_fb, topic, _clean_script(script_fb)
@@ -257,7 +250,27 @@ def _extract_gemini_inline_image(resp):
         content = getattr(cand, "content", None)
         for part in getattr(content, "parts", None) or []:
             inline = getattr(part, "inline_data", None)
-            daen skip ({m}): {e}", flush=True)
+            data = getattr(inline, "data", None)
+            if data:
+                raw = base64.b64decode(data) if isinstance(data, str) else bytes(data)
+                im = Image.open(io.BytesIO(raw)).convert("RGB")
+                if _valid_pil(im):
+                    return im
+    return None
+
+
+def _try_gemini_image(client, prompt, cw, ch):
+    if client is None:
+        return None
+    for m in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
+        try:
+            res = client.models.generate_images(model=m, prompt=prompt, config={"number_of_images": 1, "aspect_ratio": "9:16"})
+            if getattr(res, "generated_images", None):
+                im = Image.open(io.BytesIO(res.generated_images[0].image.image_bytes)).convert("RGB")
+                if _valid_pil(im):
+                    return _fit_vertical_canvas(im, cw, ch)
+        except Exception as e:
+            print(f"Imagen skip ({m}): {e}", flush=True)
     for gm in ["gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"]:
         try:
             res = client.models.generate_content(model=gm, contents=prompt, config={"response_modalities": ["IMAGE"]})
@@ -461,8 +474,6 @@ def render_video(scenes, vo_path, bgm_path, out_mp4="final_short.mp4"):
     return out_mp4
 
 
-
-
 def _creds_from_b64(b64, cid, csec, rtok, scopes):
     cleaned = re.sub(r"\s+", "", b64 or "")
     if not cleaned:
@@ -520,7 +531,7 @@ def upload_yt(out_mp4, topic, title):
     body = {
         "snippet": {
             "title": title[:95],
-            "description": f"{topic} — Fact Galaxy verified science & space facts.\n\n#shorts #facts #space #factgalaxy",
+            "description": f"{topic} — फैक्ट गैलेक्सी के प्रमाणित विज्ञान और अंतरिक्ष तथ्य।\n\n#shorts #facts #space #factgalaxy",
             "tags": ["shorts", "facts", "space", "science", "factgalaxy"],
             "categoryId": "27",
         },
@@ -533,8 +544,7 @@ def upload_yt(out_mp4, topic, title):
 
 
 def run_loop(output_mp4="final_short.mp4", **kwargs):
-                "description": f"{topic} — फैक्ट गैलेक्सी के प्रमाणित विज्ञान और अंतरिक्ष तथ्य।\n\n#shorts #facts #space #factgalaxy",
-
+    client = get_client()
     title, topic, script = guard("Story", lambda: get_story(client))
     lines = [s.strip() for s in re.split(r"[.!?।]+", script) if len(s.strip()) > 3] or [script]
     print(f"Channel: Fact Galaxy | Topic: {topic} | {TARGET_DURATION}s | {TOTAL_SHOTS} shots | {SCENE_COUNT} scenes", flush=True)
@@ -566,4 +576,3 @@ def run_loop(output_mp4="final_short.mp4", **kwargs):
 
 if __name__ == "__main__":
     run_loop()
-    
