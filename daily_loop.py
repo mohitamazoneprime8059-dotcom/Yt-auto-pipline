@@ -30,13 +30,18 @@ from moviepy.editor import (
 )
 from PIL import Image, ImageEnhance
 
-# 8 unique scenes = 8 slow, smooth shots (~6s each = 48s) -> every run creates a brand-new story & matching images
 TARGET_DURATION = float(os.environ.get("TARGET_DURATION", "48.0"))
 SCENE_COUNT = int(os.environ.get("SCENE_COUNT", "8"))
 TOTAL_SHOTS = int(os.environ.get("TOTAL_SHOTS", "8"))
 FPS = 24
 FRAME_W, FRAME_H = 1080, 1920
 SHOT_DURATION = TARGET_DURATION / max(TOTAL_SHOTS, 1)
+
+TEXT_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash-lite",
+]
 
 VOICES = [
     ("edge", "hi-IN-MadhurNeural", "+2%"),
@@ -45,7 +50,6 @@ VOICES = [
     ("edge", "en-US-GuyNeural", "+2%"),
 ]
 
-# Slow, smooth camera angles (push-in, pull-back, diagonal drift, vertical glide)
 MOTIONS = [
     (1.02, 1.13, 0.50, 0.46, 0.50, 0.42),
     (1.14, 1.03, 0.53, 0.44, 0.47, 0.48),
@@ -57,7 +61,6 @@ MOTIONS = [
     (1.14, 1.02, 0.52, 0.45, 0.48, 0.47),
 ]
 
-# Diverse topic pool so every run picks a fresh story even if VIDEO_TOPIC env var is empty
 TOPIC_POOL = [
     "हनुमान मंदिर में किए जाने वाले 4 गुप्त दान और उनकी मान्यता",
     "महाभारत के युद्ध के बाद अश्वत्थामा का रहस्य",
@@ -96,6 +99,20 @@ def get_client():
     return genai.Client(api_key=k)
 
 
+def _generate_text(client, contents, json_mode=False):
+    last_err = None
+    cfg = {"response_mime_type": "application/json"} if json_mode else None
+    for m in TEXT_MODELS:
+        try:
+            if cfg:
+                return client.models.generate_content(model=m, contents=contents, config=cfg)
+            return client.models.generate_content(model=m, contents=contents)
+        except Exception as e:
+            last_err = e
+            print(f"Model {m} skip: {e}", flush=True)
+    raise RuntimeError(f"All text models failed: {last_err}")
+
+
 def _clean_line(txt):
     s = re.sub(r"[*#\[\]()\"“”]", "", txt or "").strip()
     s = re.sub(r"^[0-9.\-*#\s]+", "", s).strip()
@@ -121,11 +138,10 @@ def generate_fresh_story_and_prompts(client):
     if user_topic:
         chosen_topic = user_topic
     else:
-        # Combine random seed from pool + Gemini fresh angle so every run is unique
         seed_hint = random.choice(TOPIC_POOL)
         try:
-            t_resp = client.models.generate_content(
-                model="gemini-2.5-flash",
+            t_resp = _generate_text(
+                client,
                 contents=(
                     f"प्रेरणा विषय: '{seed_hint}'. "
                     "इसी शैली में भारतीय पौराणिक प्रसंग, भक्ति ज्ञान, इतिहास या अद्भुत विज्ञान पर एक नया, रोचक YouTube Shorts विषय सरल हिंदी में लिखें। "
@@ -155,11 +171,7 @@ Each beat object MUST have:
 Return ONLY valid JSON. No markdown fences, no commentary.
 """.strip()
 
-    resp = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=prompt_req,
-        config={"response_mime_type": "application/json"},
-    )
+    resp = _generate_text(client, contents=prompt_req, json_mode=True)
     data = _parse_json_block(resp.text)
     raw_beats = data.get("beats") or []
     if len(raw_beats) < SCENE_COUNT:
