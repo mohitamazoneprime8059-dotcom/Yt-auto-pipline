@@ -1,6 +1,6 @@
 import asyncio, base64, io, json, math, os, pickle, random, re, subprocess, sys, time, urllib.parse, urllib.request, wave
 
-print("DAILY_LOOP FACT-GALAXY PIPELINE STARTING", flush=True)
+print("DAILY_LOOP FACT-GALAXY 3D PIPELINE STARTING", flush=True)
 for pkg in [
     "numpy",
     "Pillow",
@@ -44,13 +44,6 @@ VOICES = [
     ("edge", "en-IN-PrabhatNeural", "+2%"),
     ("edge", "en-US-AriaNeural", "+2%"),
     ("gtts", "en", False),
-]
-
-THEMES = [
-    [(8, 14, 38), (28, 56, 118), (255, 194, 88)],
-    [(12, 10, 34), (76, 26, 108), (92, 224, 255)],
-    [(28, 12, 18), (118, 28, 44), (255, 152, 84)],
-    [(8, 28, 32), (18, 86, 94), (130, 255, 196)],
 ]
 
 MOTIONS = [
@@ -145,7 +138,10 @@ def get_story(client):
 def _build_scene_prompts(client, topic, lines):
     beats = [lines[i % len(lines)] for i in range(SCENE_COUNT)]
     fallback = [
-        f"Ultra-detailed vertical 9:16 cinematic space and science photography of {topic}, {beats[i]}, dramatic cosmic lighting, deep shadows, crisp stars and nebulae, no text, no watermark"
+        (
+            f"Ultra-HD 3D render, realistic volumetric cosmic visualization of {topic}, {beats[i]}, "
+            "cinematic Unreal Engine 5 style 3D planet and nebula depth, dramatic rim lighting, deep space shadows, 8k photorealistic, vertical 9:16, no text, no watermark"
+        )
         for i in range(SCENE_COUNT)
     ]
     if client is None:
@@ -156,13 +152,16 @@ def _build_scene_prompts(client, topic, lines):
             model="gemini-2.5-flash",
             contents=(
                 f"Channel: Fact Galaxy (Science, Space, Facts). Topic: {topic}\nStory beats:\n{joined}\n"
-                "Write exactly 4 concise, vivid English visual prompts (one per line) for vertical 9:16 scenes matching each beat. "
-                "Focus on realistic astronomy, physics, nature, or technology visuals. No numbers, no bullets, no text."
+                "Write exactly 4 concise, vivid English 3D visual prompts (one per line) for vertical 9:16 scenes matching each beat. "
+                "Specify photorealistic 3D render, volumetric lighting, deep cosmic depth, realistic planets/stars/astronomy, and no text or watermarks. No numbers or bullets."
             ),
         )
         parsed = [re.sub(r"^[0-9.\-*#\s]+", "", x).strip() for x in (resp.text or "").splitlines() if len(x.strip()) > 12]
         if len(parsed) >= SCENE_COUNT:
-            return parsed[:SCENE_COUNT]
+            return [
+                f"{p}, ultra-HD 3D render, volumetric lighting, photorealistic cosmic depth, vertical 9:16, no text"
+                for p in parsed[:SCENE_COUNT]
+            ]
     except Exception as e:
         print("Scene prompt fallback:", e, flush=True)
     return fallback
@@ -184,39 +183,19 @@ def _fit_vertical_canvas(im, cw, ch):
     left = max(0, (nw - cw) // 2)
     top = max(0, (nh - ch) // 2)
     cropped = resized.crop((left, top, left + cw, top + ch))
-    cropped = ImageEnhance.Contrast(cropped).enhance(1.12)
-    cropped = ImageEnhance.Color(cropped).enhance(1.12)
+    cropped = ImageEnhance.Contrast(cropped).enhance(1.14)
+    cropped = ImageEnhance.Color(cropped).enhance(1.15)
+    cropped = ImageEnhance.Sharpness(cropped).enhance(1.12)
     return np.asarray(cropped, np.uint8)
 
 
-def _fetch_url_image(url, timeout=25, headers=None):
+def _fetch_url_image(url, timeout=30, headers=None):
     req = urllib.request.Request(
         url,
         headers=headers or {"User-Agent": "FactGalaxyBot/1.0 (educational shorts pipeline)"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return Image.open(io.BytesIO(resp.read())).convert("RGB")
-
-
-def _try_nasa_image(query_txt, cw, ch):
-    q = urllib.parse.quote(f"{query_txt} space".strip()[:80])
-    api_url = f"https://images-api.nasa.gov/search?q={q}&media_type=image"
-    try:
-        req = urllib.request.Request(api_url, headers={"User-Agent": "FactGalaxyBot/1.0"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        items = (data.get("collection") or {}).get("items") or []
-        random.shuffle(items)
-        for it in items[:8]:
-            links = it.get("links") or []
-            href = next((lk.get("href") for lk in links if lk.get("href")), None)
-            if href:
-                im = _fetch_url_image(href, timeout=25)
-                if _valid_pil(im):
-                    return _fit_vertical_canvas(im, cw, ch)
-    except Exception as e:
-        print(f"NASA skip: {e}", flush=True)
-    return None
 
 
 def _try_hf_image(prompt, cw, ch):
@@ -236,7 +215,7 @@ def _try_hf_image(prompt, cw, ch):
                 headers={"Authorization": f"Bearer {hf_key}", "Content-Type": "application/json", "Accept": "image/png"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with urllib.request.urlopen(req, timeout=50) as resp:
                 im = Image.open(io.BytesIO(resp.read())).convert("RGB")
                 if _valid_pil(im):
                     return _fit_vertical_canvas(im, cw, ch)
@@ -282,103 +261,167 @@ def _try_gemini_image(client, prompt, cw, ch):
     return None
 
 
-def make_2d_scene(idx, seed_str):
+def _try_pollinations_3d(prompt, cw, ch, seed):
+    encoded = urllib.parse.quote(prompt[:420])
+    url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true&model=flux"
+    try:
+        im = _fetch_url_image(url, timeout=45)
+        if _valid_pil(im):
+            return _fit_vertical_canvas(im, cw, ch)
+    except Exception as e:
+        print(f"Pollinations 3D skip: {e}", flush=True)
+    return None
+
+
+def _try_nasa_image(query_txt, cw, ch, used_hrefs):
+    queries = [f"{query_txt} nebula galaxy", "deep space nebula Hubble", "planets solar system NASA", "supernova black hole space"]
+    for q_raw in queries:
+        q = urllib.parse.quote(q_raw.strip()[:80])
+        api_url = f"https://images-api.nasa.gov/search?q={q}&media_type=image"
+        try:
+            req = urllib.request.Request(api_url, headers={"User-Agent": "FactGalaxyBot/1.0"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            items = (data.get("collection") or {}).get("items") or []
+            random.shuffle(items)
+            for it in items[:12]:
+                links = it.get("links") or []
+                href = next((lk.get("href") for lk in links if lk.get("href") and lk.get("href") not in used_hrefs), None)
+                if href:
+                    im = _fetch_url_image(href, timeout=25)
+                    if _valid_pil(im):
+                        used_hrefs.add(href)
+                        return _fit_vertical_canvas(im, cw, ch)
+        except Exception as e:
+            print(f"NASA skip ({q_raw}): {e}", flush=True)
+    return None
+
+
+def make_3d_scene(idx, seed_str):
+    """Volumetric 3D ray-shaded planet/star/nebula fallback (replaces flat 2D shapes)."""
     rng = random.Random(idx * 7919 + sum(ord(c) for c in seed_str))
-    c1, c2, acc = THEMES[idx % len(THEMES)]
     cw, ch = int(FRAME_W * 1.3), int(FRAME_H * 1.3)
 
+    palettes = [
+        ((6, 10, 26), (24, 52, 110), (255, 178, 72), (110, 185, 255)),
+        ((10, 6, 28), (58, 22, 96), (92, 228, 255), (210, 120, 255)),
+        ((20, 8, 16), (96, 24, 42), (255, 138, 68), (255, 215, 130)),
+        ((5, 20, 26), (16, 72, 84), (115, 255, 196), (70, 195, 255)),
+    ]
+    bg_dark, bg_mid, key_col, rim_col = palettes[idx % len(palettes)]
+
     y, x = np.mgrid[0:ch, 0:cw].astype(np.float32)
-    yg = y / max(ch - 1, 1)
-    gx, gy = cw * [0.50, 0.36, 0.64, 0.50][idx % 4], ch * [0.34, 0.30, 0.38, 0.28][idx % 4]
-    dist = np.sqrt((x - gx) ** 2 + (y - gy) ** 2)
-    core_glow = np.exp(-(dist / (cw * 0.25)) ** 2)[..., None]
-    halo_glow = np.exp(-(dist / (cw * 0.55)) ** 2)[..., None]
-    rays = ((0.5 + 0.5 * np.cos(np.arctan2(y - gy, x - gx) * (18 + idx * 2))) * np.exp(-dist / (cw * 0.85)))[..., None]
+    nx = (x - cw * 0.5) / (cw * 0.5)
+    ny = (y - ch * 0.45) / (cw * 0.5)
 
-    c1_f = np.array(c1, dtype=np.float32)
-    c2_f = np.array(c2, dtype=np.float32)
-    acc_f = np.array(acc, dtype=np.float32)
-    mid_c = c1_f * 0.45 + c2_f * 0.55
+    # Multi-layered 3D nebula depth field
+    swirl = np.sin(nx * 2.6 + idx) * np.cos(ny * 2.2 - idx * 0.7) + 0.5 * np.sin((nx + ny) * 4.5)
+    nebula_mask = np.clip(0.45 + 0.35 * swirl - 0.25 * (nx ** 2 + ny ** 2), 0.0, 1.0)[..., None]
 
-    sky = np.where(
-        yg[..., None] < 0.55,
-        c1_f * (1.0 - (yg[..., None] / 0.55)) + mid_c * (yg[..., None] / 0.55),
-        mid_c * (1.0 - ((yg[..., None] - 0.55) / 0.45)) + c2_f * ((yg[..., None] - 0.55) / 0.45),
+    bg0 = np.array(bg_dark, dtype=np.float32)
+    bg1 = np.array(bg_mid, dtype=np.float32)
+    key_f = np.array(key_col, dtype=np.float32)
+    rim_f = np.array(rim_col, dtype=np.float32)
+
+    canvas = bg0 * (1.0 - nebula_mask) + bg1 * nebula_mask
+    # Distant cosmic core glow
+    lx, ly = [-0.45, 0.45, -0.35, 0.40][idx % 4], [-0.42, -0.38, 0.35, -0.45][idx % 4]
+    light_dist = np.sqrt((nx - lx) ** 2 + (ny - ly) ** 2)
+    canvas += key_f * (0.38 * np.exp(-(light_dist / 0.65) ** 2)[..., None])
+
+    # 3D shaded sphere with Lambertian diffuse, specular highlight, and Fresnel atmospheric rim
+    rad = 0.56
+    r2 = nx ** 2 + ny ** 2
+    sphere_mask = r2 <= rad ** 2
+    nz = np.sqrt(np.maximum(0.0, rad ** 2 - r2))
+
+    # Surface normal
+    inv_r = 1.0 / rad
+    snx, sny, snz = nx * inv_r, ny * inv_r, nz * inv_r
+
+    # Procedural 3D planetary banding & terrain relief
+    lat = sny * 5.5 + 0.35 * np.sin(snx * 7.0 + idx * 1.4) + 0.18 * np.cos((snx - snz) * 11.0)
+    bands = 0.5 + 0.5 * np.sin(lat * math.pi)
+    micro = 0.5 + 0.5 * np.cos(snx * 16.0 + sny * 14.0 + snz * 9.0)
+    albedo = (
+        bg1 * 0.45
+        + key_f * (0.42 * bands[..., None] + 0.12 * micro[..., None])
+        + rim_f * (0.28 * (1.0 - bands[..., None]))
     )
-    sky = sky * (1.0 - 0.40 * halo_glow) + acc_f * (0.50 * core_glow + 0.28 * halo_glow + 0.20 * rays)
-    img = Image.fromarray(np.clip(sky, 0, 255).astype(np.uint8), "RGB")
 
-    layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-    ld = ImageDraw.Draw(layer, "RGBA")
-    for _ in range(28):
-        mx, my = rng.randint(0, cw), rng.randint(int(ch * 0.08), int(ch * 0.85))
-        rx, ry = rng.randint(180, 460), rng.randint(40, 120)
-        mc = acc if rng.random() < 0.35 else c2
-        ld.ellipse([mx - rx, my - ry, mx + rx, my + ry], fill=(*mc, rng.randint(16, 42)))
-    for _ in range(180):
-        sx, sy = rng.randint(0, cw), rng.randint(0, ch)
-        sr = rng.choice([1, 2, 2, 3])
-        ld.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(255, 250, 235, rng.randint(120, 245)))
+    # Key light vector
+    ldir = np.array([lx, ly, 0.72], dtype=np.float32)
+    ldir /= np.linalg.norm(ldir)
+    ndotl = np.clip(snx * ldir[0] + sny * ldir[1] + snz * ldir[2], 0.0, 1.0)
 
-    cx, cy = int(cw * 0.50), int(ch * 0.46)
-    rim = tuple(min(255, int(v * 0.9 + 25)) for v in acc)
-    if idx % 4 == 0:
-        for r in range(6, 0, -1):
-            rad = 150 + r * 24
-            ld.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=(*acc, int(36 / r)))
-        ld.ellipse([cx - 155, cy - 155, cx + 155, cy + 155], fill=(26, 20, 48, 245), outline=(*rim, 210), width=5)
-        ld.ellipse([cx - 265, cy - 55, cx + 265, cy + 55], outline=(*rim, 175), width=5)
-    elif idx % 4 == 1:
-        for ring in range(1, 6):
-            rad = ring * 78
-            ld.ellipse([cx - rad, cy - int(rad * 1.15), cx + rad, cy + int(rad * 1.15)], outline=(*acc, max(40, 210 - ring * 26)), width=4)
-        ld.ellipse([cx - 32, cy - 32, cx + 32, cy + 32], fill=(*rim, 235))
-    elif idx % 4 == 2:
-        ld.polygon([(0, ch), (0, int(ch * 0.68)), (int(cw * 0.28), int(ch * 0.54)), (int(cw * 0.54), int(ch * 0.69)), (int(cw * 0.80), int(ch * 0.52)), (cw, int(ch * 0.66)), (cw, ch)], fill=(14, 10, 26, 248))
-        for bx in [int(cw * 0.30), int(cw * 0.70)]:
-            for g in range(4, 0, -1):
-                ld.rectangle([bx - g * 10, int(ch * 0.14), bx + g * 10, int(ch * 0.72)], fill=(*acc, int(55 / g)))
-    else:
-        for ang_deg in [0, 60, 120]:
-            ang = math.radians(ang_deg)
-            rx, ry = 270, 95
-            pts = []
-            for k in range(36):
-                th = 2 * math.pi * k / 36
-                px = cx + (math.cos(th) * rx * math.cos(ang) - math.sin(th) * ry * math.sin(ang))
-                py = cy + (math.cos(th) * rx * math.sin(ang) + math.sin(th) * ry * math.cos(ang))
-                pts.append((px, py))
-            ld.line(pts + [pts[0]], fill=(*rim, 185), width=4)
-        ld.ellipse([cx - 26, cy - 26, cx + 26, cy + 26], fill=(*acc, 245))
+    # Specular reflection + Fresnel rim glow
+    half_v = ldir + np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    half_v /= np.linalg.norm(half_v)
+    spec = np.clip(snx * half_v[0] + sny * half_v[1] + snz * half_v[2], 0.0, 1.0) ** 22
+    fresnel = np.clip(1.0 - snz, 0.0, 1.0) ** 3.2
 
-    img = Image.alpha_composite(img.convert("RGBA"), layer.filter(ImageFilter.GaussianBlur(1.2))).convert("RGB")
-    img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
-    res = ImageEnhance.Contrast(img).enhance(1.15)
-    res = ImageEnhance.Color(res).enhance(1.18)
-    res = ImageEnhance.Sharpness(res).enhance(1.20)
-    return np.asarray(res, np.uint8)
+    shaded_sphere = (
+        albedo * (0.08 + 1.05 * ndotl[..., None])
+        + key_f * (0.32 * spec[..., None])
+        + rim_f * (0.65 * fresnel[..., None] * (0.35 + 0.65 * ndotl[..., None]))
+    )
+
+    # Atmospheric outer halo around the 3D planet
+    halo = np.exp(-((np.sqrt(r2) - rad) / 0.085) ** 2) * (~sphere_mask)
+    canvas += rim_f * (0.42 * halo[..., None])
+    canvas = np.where(sphere_mask[..., None], shaded_sphere, canvas)
+
+    # Tilted 3D planetary ring with depth occlusion
+    tilt = [0.34, -0.30, 0.28, -0.36][idx % 4]
+    rx = nx * math.cos(tilt) - ny * math.sin(tilt)
+    ry = (nx * math.sin(tilt) + ny * math.cos(tilt)) * 3.4
+    ring_r = np.sqrt(rx ** 2 + ry ** 2)
+    in_ring = (ring_r >= rad * 1.24) & (ring_r <= rad * 2.05)
+    ring_tex = 0.55 + 0.45 * np.sin(ring_r * 48.0)
+    front_half = ry > 0
+    ring_visible = in_ring & (front_half | (~sphere_mask))
+    ring_col = (key_f * 0.65 + rim_f * 0.45) * ring_tex[..., None]
+    canvas = np.where(ring_visible[..., None], canvas * 0.35 + ring_col * 0.72, canvas)
+
+    img = Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), "RGB")
+    star_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(star_layer, "RGBA")
+    for _ in range(260):
+        sx, sy = rng.randint(0, cw - 1), rng.randint(0, ch - 1)
+        sr = rng.choice([1, 1, 2, 2, 3])
+        alpha = rng.randint(130, 255)
+        sd.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(255, 252, 242, alpha))
+    img = Image.alpha_composite(img.convert("RGBA"), star_layer).convert("RGB")
+    img = ImageEnhance.Contrast(img).enhance(1.12)
+    img = ImageEnhance.Sharpness(img).enhance(1.15)
+    return np.asarray(img, np.uint8)
 
 
 def get_scenes(client, topic, lines):
-    print("STEP 2: Generating 4 scene images (HF -> Gemini -> NASA -> High-Detail Scene)", flush=True)
+    print("STEP 2: Generating 4 3D scene images (HF 3D -> Gemini 3D -> Pollinations 3D -> NASA Space -> 3D Shaded Fallback)", flush=True)
     cw, ch = int(FRAME_W * 1.3), int(FRAME_H * 1.3)
     prompts = _build_scene_prompts(client, topic, lines)
+    used_nasa = set()
     out = []
     for i in range(SCENE_COUNT):
         arr = _try_hf_image(prompts[i], cw, ch)
         if arr is not None:
-            print(f"Scene {i+1}: HuggingFace OK", flush=True)
+            print(f"Scene {i+1}: HuggingFace 3D OK", flush=True)
         else:
             arr = _try_gemini_image(client, prompts[i], cw, ch)
             if arr is not None:
-                print(f"Scene {i+1}: Gemini OK", flush=True)
+                print(f"Scene {i+1}: Gemini 3D OK", flush=True)
         if arr is None:
-            arr = _try_nasa_image(topic, cw, ch)
+            arr = _try_pollinations_3d(prompts[i], cw, ch, seed=1001 + i * 37)
             if arr is not None:
-                print(f"Scene {i+1}: NASA Open Image OK", flush=True)
+                print(f"Scene {i+1}: Pollinations 3D OK", flush=True)
         if arr is None:
-            arr = make_2d_scene(i, f"{topic}-{lines[i % len(lines)]}-s{i}")
-            print(f"Scene {i+1}: High-Detail Scene OK", flush=True)
+            arr = _try_nasa_image(topic, cw, ch, used_nasa)
+            if arr is not None:
+                print(f"Scene {i+1}: NASA High-Res Space Image OK", flush=True)
+        if arr is None:
+            arr = make_3d_scene(i, f"{topic}-{lines[i % len(lines)]}-3d-{i}")
+            print(f"Scene {i+1}: 3D Ray-Shaded Planet Scene OK", flush=True)
         out.append(arr)
     return out
 
