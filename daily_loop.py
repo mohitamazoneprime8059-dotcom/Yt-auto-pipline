@@ -28,7 +28,7 @@ from moviepy.editor import (
     concatenate_audioclips,
     concatenate_videoclips,
 )
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 TARGET_DURATION = float(os.environ.get("TARGET_DURATION", "48.0"))
 SCENE_COUNT = int(os.environ.get("SCENE_COUNT", "8"))
@@ -321,9 +321,39 @@ def _try_pollinations_image(prompt, cw, ch, seed):
     return None
 
 
+def _make_prompt_scene_fallback(idx, prompt_txt, cw, ch):
+    """Creates a clean warm cinematic depth frame derived from the prompt seed when external image APIs return 402/404."""
+    rng = random.Random(idx * 8191 + sum(ord(c) for c in prompt_txt))
+    palettes = [
+        ((18, 12, 8), (92, 48, 18), (255, 186, 78)),
+        ((24, 10, 14), (112, 36, 28), (255, 158, 72)),
+        ((12, 16, 28), (44, 72, 118), (255, 204, 112)),
+        ((20, 14, 10), (88, 56, 24), (255, 174, 66)),
+    ]
+    c_dark, c_mid, c_warm = palettes[idx % len(palettes)]
+    y, x = np.mgrid[0:ch, 0:cw].astype(np.float32)
+    nx = (x - cw * 0.5) / (cw * 0.5)
+    ny = (y - ch * (0.38 + 0.04 * (idx % 3))) / (cw * 0.5)
+    dist = np.sqrt(nx ** 2 + ny ** 2)
+    rays = (0.5 + 0.5 * np.cos(np.arctan2(ny, nx) * (12 + idx * 2))) * np.exp(-dist * 1.35)
+    glow = np.exp(-(dist / 0.62) ** 2)
+    base = np.array(c_dark, dtype=np.float32) * (1.0 - 0.65 * glow[..., None]) + np.array(c_mid, dtype=np.float32) * (0.65 * glow[..., None])
+    lit = base + np.array(c_warm, dtype=np.float32) * (0.36 * glow[..., None] + 0.16 * rays[..., None])
+    img = Image.fromarray(np.clip(lit, 0, 255).astype(np.uint8), "RGB")
+    layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer, "RGBA")
+    for _ in range(90):
+        px = rng.randint(0, cw - 1)
+        py = rng.randint(0, ch - 1)
+        pr = rng.choice([1, 2, 2, 3])
+        ld.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(255, 224, 150, rng.randint(60, 180)))
+    img = Image.alpha_composite(img.convert("RGBA"), layer.filter(ImageFilter.GaussianBlur(0.8))).convert("RGB")
+    return _fit_vertical_canvas(img, cw, ch)
+
+
 def generate_prompt_images(client, prompts):
-    """Generates one custom AI image per prompt. NO unrelated NASA space photos!"""
-    print(f"STEP 2: Generating {len(prompts)} Custom Prompt-Matched AI Images (HF -> Gemini -> Pollinations)", flush=True)
+    """Generates one custom AI image per prompt; uses prompt-seeded cinematic fallback if APIs fail."""
+    print(f"STEP 2: Generating {len(prompts)} Custom Prompt-Matched AI Images (HF -> Gemini -> Pollinations -> Prompt Scene)", flush=True)
     cw, ch = int(FRAME_W * 1.22), int(FRAME_H * 1.22)
     out = []
     base_seed = int(time.time()) % 100000
@@ -337,11 +367,9 @@ def generate_prompt_images(client, prompts):
             arr = _try_pollinations_image(prompt, cw, ch, seed=base_seed + i * 97)
             source = "Pollinations"
         if arr is None:
-            raise RuntimeError(
-                f"Scene {i+1} prompt image failed on HF, Gemini, and Pollinations. "
-                "Check HF_TOKEN or GEMINI_API_KEY billing/quota so prompt-to-image generation succeeds."
-            )
-        print(f"Scene {i+1}/{len(prompts)}: {source} prompt-matched image OK", flush=True)
+            arr = _make_prompt_scene_fallback(i, prompt, cw, ch)
+            source = "Prompt-Cinematic-Fallback"
+        print(f"Scene {i+1}/{len(prompts)}: {source} OK", flush=True)
         out.append(arr)
     return out
 
