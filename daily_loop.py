@@ -1,6 +1,6 @@
 import asyncio, base64, io, json, math, os, pickle, random, re, subprocess, sys, time, urllib.parse, urllib.request, wave
 
-print("DAILY_LOOP CINEMATIC SHORTS PIPELINE STARTING", flush=True)
+print("DAILY_LOOP DYNAMIC STORY-TO-IMAGE PIPELINE STARTING", flush=True)
 for pkg in [
     "numpy",
     "Pillow",
@@ -28,9 +28,9 @@ from moviepy.editor import (
     concatenate_audioclips,
     concatenate_videoclips,
 )
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageEnhance
 
-# 8 unique scenes = 8 slow, hypnotic shots (~6s each = 48s) -> ZERO image repetition!
+# 8 unique scenes = 8 slow, smooth shots (~6s each = 48s) -> every run creates a brand-new story & matching images
 TARGET_DURATION = float(os.environ.get("TARGET_DURATION", "48.0"))
 SCENE_COUNT = int(os.environ.get("SCENE_COUNT", "8"))
 TOTAL_SHOTS = int(os.environ.get("TOTAL_SHOTS", "8"))
@@ -45,43 +45,34 @@ VOICES = [
     ("edge", "en-US-GuyNeural", "+2%"),
 ]
 
-# Slow, hypnotic, smooth camera angles (zoom-in, pull-back, diagonal drift, vertical rise, tilt-pan)
+# Slow, smooth camera angles (push-in, pull-back, diagonal drift, vertical glide)
 MOTIONS = [
-    (1.02, 1.13, 0.50, 0.46, 0.50, 0.42),  # Slow hypnotic push-in upward
-    (1.14, 1.03, 0.53, 0.44, 0.47, 0.48),  # Slow pull-back with gentle left drift
-    (1.03, 1.14, 0.45, 0.47, 0.55, 0.44),  # Smooth cinematic pan right + zoom
-    (1.13, 1.02, 0.50, 0.51, 0.50, 0.43),  # Slow vertical reveal & pull-out
-    (1.02, 1.12, 0.54, 0.43, 0.46, 0.48),  # Diagonal glide down-left
-    (1.12, 1.03, 0.46, 0.48, 0.54, 0.44),  # Diagonal glide up-right
-    (1.03, 1.15, 0.50, 0.48, 0.50, 0.41),  # Deep center push-in
-    (1.14, 1.02, 0.52, 0.45, 0.48, 0.47),  # Calm wide reveal
+    (1.02, 1.13, 0.50, 0.46, 0.50, 0.42),
+    (1.14, 1.03, 0.53, 0.44, 0.47, 0.48),
+    (1.03, 1.14, 0.45, 0.47, 0.55, 0.44),
+    (1.13, 1.02, 0.50, 0.51, 0.50, 0.43),
+    (1.02, 1.12, 0.54, 0.43, 0.46, 0.48),
+    (1.12, 1.03, 0.46, 0.48, 0.54, 0.44),
+    (1.03, 1.15, 0.50, 0.48, 0.50, 0.41),
+    (1.14, 1.02, 0.52, 0.45, 0.48, 0.47),
 ]
 
-FB_PACKS = [
-    (
-        "हनुमान मंदिर के 4 गुप्त दान 🙏 | मंगलवार शनिवार के उपाय #shorts",
-        "हनुमान मंदिर में गुप्त दान",
-        "रुकिए, क्या आप जानते हैं कि हनुमान मंदिर में बिना किसी को बताए ये चार चीज़ें दान करना बेहद शुभ माना जाता है? "
-        "कलयुग में हनुमान जी सबसे जल्दी प्रसन्न होने वाले देवता माने जाते हैं, और गुप्त दान का अर्थ है बिना दिखावे के पूरी श्रद्धा से की गई सेवा। "
-        "पहला, हनुमान जी के सामने सरसों के तेल का दीपक चुपचाप जलाकर आ जाइए। "
-        "दूसरा, वहां पर एक माचिस की डिब्बी छोड़ आइए ताकि आपके बाद आने वाला भक्त भी दीपक जला सके। "
-        "तीसरा, मंगलवार या शनिवार को हनुमान जी के लिए थोड़ा सा सिंदूर अर्पित कीजिए, जिससे रुके हुए काम बनने लगते हैं। "
-        "चौथा, गुड़ और भुना चना अर्पित कीजिए, जिससे मन का तनाव और बाधाएं दूर होती हैं। "
-        "ध्यान रहे कि गुप्त दान बिना किसी को बताए करना है। "
-        "ऐसे ही प्रसंगों के लिए चैनल को सब्सक्राइब करें और कमेंट में जय श्री राम लिखें!",
-    ),
-    (
-        "अंतरिक्ष के 4 हैरान करने वाले रहस्य जो कम लोग जानते हैं #shorts",
-        "अंतरिक्ष के रहस्य",
-        "रुकिए, क्या आप जानते हैं कि गहरे अंतरिक्ष में ऐसी रहस्यमयी जगहें हैं जहाँ समय और गुरुत्वाकर्षण बिल्कुल अलग तरह से काम करते हैं? "
-        "ब्रह्मांड जितना शांत दिखता है, उसके भीतर उतने ही अद्भुत चमत्कार छिपे हुए हैं। "
-        "पहला, शुक्र ग्रह पर एक दिन उसके पूरे साल से भी ज्यादा लंबा होता है। "
-        "दूसरा, न्यूट्रॉन तारे इतने घने होते हैं कि वे एक सेकंड में सैकड़ों बार घूम सकते हैं। "
-        "तीसरा, शनि के सबसे बड़े चांद टाइटन पर पानी नहीं बल्कि मीथेन की झीलें और नदियां बहती हैं। "
-        "चौथा, हमारे शरीर का हर एक तत्व करोड़ों साल पहले चमके प्राचीन तारों के भीतर बना है। "
-        "यह ब्रह्मांड हर पल हमें चौंकाता है। "
-        "ऐसे ही रोचक तथ्यों के लिए वीडियो को सेव करें और चैनल को सब्सक्राइब करें!",
-    ),
+# Diverse topic pool so every run picks a fresh story even if VIDEO_TOPIC env var is empty
+TOPIC_POOL = [
+    "हनुमान मंदिर में किए जाने वाले 4 गुप्त दान और उनकी मान्यता",
+    "महाभारत के युद्ध के बाद अश्वत्थामा का रहस्य",
+    "समुद्र मंथन से निकले 5 अद्भुत रत्नों की कथा",
+    "केदारनाथ मंदिर के निर्माण और संरक्षण का रहस्य",
+    "भगवान शिव के नीलकंठ बनने की पौराणिक कथा",
+    "प्राचीन भारत के 4 अद्भुत वैज्ञानिक और स्थापत्य चमत्कार",
+    "शनि देव को प्रसन्न करने के 4 सरल और शांत उपाय",
+    "कर्ण के कवच और कुंडल दान की अनसुनी कहानी",
+    "रावण की लंका के 4 गुप्त रहस्य",
+    "काशी विश्वनाथ और गंगा अवतरण की पावन कथा",
+    "द्वारका नगरी के समुद्र में समाने का रहस्य",
+    "मंगल ग्रह पर जीवन और प्राचीन नदियों के सबूत",
+    "ब्लैक होल के भीतर समय कैसे धीमा हो जाता है",
+    "अंतरिक्ष में तैरते हुए रहस्यमयी दुष्ट ग्रह (Rogue Planets)",
 ]
 
 
@@ -100,103 +91,109 @@ def guard(name, fn, tries=3):
 
 def get_client():
     k = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
-    return genai.Client(api_key=k) if k else None
+    if not k:
+        raise RuntimeError("GEMINI_API_KEY / GOOGLE_API_KEY missing in GitHub Secrets!")
+    return genai.Client(api_key=k)
 
 
-def _clean_script(txt):
-    cleaned = re.sub(r"[*#\[\]()\"“”]", "", txt or "").strip()
-    parts = [s.strip() for s in re.split(r"[.!?।]+", cleaned) if len(s.strip()) > 3]
-    deduped, seen = [], set()
-    for p in parts:
-        norm = re.sub(r"\s+", " ", p).strip()
-        if norm and norm.lower() not in seen:
-            seen.add(norm.lower())
-            deduped.append(norm if norm[-1] in ".!?।" else norm + "।")
-    deduped = deduped[:9] if len(deduped) > 9 else deduped
-    return " ".join(deduped) if deduped else FB_PACKS[0][2]
+def _clean_line(txt):
+    s = re.sub(r"[*#\[\]()\"“”]", "", txt or "").strip()
+    s = re.sub(r"^[0-9.\-*#\s]+", "", s).strip()
+    s = re.sub(r"\s+", " ", s).strip()
+    if s and s[-1] not in ".!?।":
+        s += "।"
+    return s
 
 
-def get_story(client):
-    print("STEP 1: Story & Hook Generation", flush=True)
-    title_fb, topic_fb, script_fb = random.choice(FB_PACKS)
-    topic = os.environ.get("VIDEO_TOPIC", "").strip() or topic_fb
-    if client:
+def _parse_json_block(raw_text):
+    txt = (raw_text or "").strip()
+    m = re.search(r"\{[\s\S]*\}", txt)
+    if not m:
+        raise ValueError("No JSON object found in Gemini output")
+    return json.loads(m.group(0))
+
+
+def generate_fresh_story_and_prompts(client):
+    """Generates a brand-new Hindi story + 8 scene-by-scene English image prompts strictly matched to each narration beat."""
+    print("STEP 1: Generating Fresh Story & Exact Scene-by-Scene Image Prompts", flush=True)
+
+    user_topic = os.environ.get("VIDEO_TOPIC", "").strip()
+    if user_topic:
+        chosen_topic = user_topic
+    else:
+        # Combine random seed from pool + Gemini fresh angle so every run is unique
+        seed_hint = random.choice(TOPIC_POOL)
         try:
-            if not os.environ.get("VIDEO_TOPIC"):
-                r = client.models.generate_content(
-                    model="gemini-2.5-flash",
-                    contents="यूट्यूब शॉर्ट्स के लिए एक दमदार विषय सरल हिंदी में दें (अंतरिक्ष, विज्ञान या भारतीय धार्मिक/पौराणिक प्रसंग पर)। सिर्फ विषय लिखें।",
-                )
-                cand = re.sub(r"^[0-9.\-*#\s]+", "", (r.text or "").splitlines()[0] if (r.text or "").splitlines() else "").strip()
-                if len(cand) > 4:
-                    topic = cand
-            n = client.models.generate_content(
+            t_resp = client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=(
-                    f"'{topic}' विषय पर 48-55 सेकंड की सहज और प्रभावशाली हिंदी यूट्यूब शॉर्ट्स स्क्रिप्ट लिखें (~115-130 शब्द)। "
-                    "शुरुआत 'रुकिए, क्या आप जानते हैं...' जैसे तेज़ 3-सेकंड हुक से करें। "
-                    "8 अलग-अलग विज़ुअल बीट्स के लायक स्पष्ट वाक्य रखें और अंत में छोटा CTA दें। "
-                    "कोई इमोजी या मार्कडाउन न लिखें।"
+                    f"प्रेरणा विषय: '{seed_hint}'. "
+                    "इसी शैली में भारतीय पौराणिक प्रसंग, भक्ति ज्ञान, इतिहास या अद्भुत विज्ञान पर एक नया, रोचक YouTube Shorts विषय सरल हिंदी में लिखें। "
+                    "सिर्फ एक पंक्ति में विषय लिखें, कोई नंबर या कोट्स नहीं।"
                 ),
             )
-            txt = _clean_script(n.text or "")
-            if len(txt.split()) >= 35:
-                return f"{topic[:55]} | रोचक प्रसंग #shorts", topic, txt
+            cand = re.sub(r"^[0-9.\-*#\"'“”\s]+|[0-9.\-*#\"'“”\s]+$", "", (t_resp.text or "").splitlines()[0]).strip()
+            chosen_topic = cand if len(cand) > 6 else seed_hint
         except Exception as e:
-            print("Story fallback:", e, flush=True)
-    return title_fb, topic, _clean_script(script_fb)
+            print("Topic pick fallback to pool:", e, flush=True)
+            chosen_topic = seed_hint
 
+    prompt_req = f"""
+You are a master Hindi YouTube Shorts director.
+Topic: "{chosen_topic}"
 
-def _build_scene_prompts(client, topic, lines):
-    beats = [lines[i % len(lines)] for i in range(SCENE_COUNT)]
-    camera_angles = [
-        "low-angle wide hero shot looking slightly upward",
-        "intimate macro close-up with shallow depth of field",
-        "over-the-shoulder temple/cosmic perspective shot",
-        "three-quarter medium cinematic composition",
-        "dramatic side-lit close-up with volumetric rays",
-        "high-angle atmospheric establishing view",
-        "eye-level centered symmetrical sacred composition",
-        "wide-angle glowing horizon finale shot",
-    ]
-    fallback = [
-        (
-            f"Vertical 9:16 cinematic storytelling scene {i+1} of {SCENE_COUNT} for '{topic}' ({beats[i]}). "
-            f"Camera angle: {camera_angles[i % len(camera_angles)]}. "
-            "Rich golden-amber highlights, volumetric light beams, realistic 3D/cinematic textures, deep shadows, "
-            "no text, no subtitles, no watermark"
-        )
-        for i in range(SCENE_COUNT)
-    ]
-    if client is None:
-        return fallback
-    try:
-        joined = "\n".join([f"{i+1}. {beats[i]}" for i in range(SCENE_COUNT)])
-        resp = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=(
-                f"Topic: {topic}\nNarration beats:\n{joined}\n"
-                f"Write exactly {SCENE_COUNT} COMPLETELY DIFFERENT, vivid English visual prompts (one per line) for vertical 9:16 YouTube Shorts scenes matching each beat. "
-                "Vary the camera angle and framing in every single line (wide shot, macro close-up, low angle, side angle, over-the-shoulder, etc.) so no two scenes look alike. "
-                "Use rich golden-amber and deep cinematic lighting, photorealistic/3D look, and NO text or watermarks. No numbers or bullets."
-            ),
-        )
-        parsed = [re.sub(r"^[0-9.\-*#\s]+", "", x).strip() for x in (resp.text or "").splitlines() if len(x.strip()) > 12]
-        if len(parsed) >= SCENE_COUNT:
-            return [
-                f"{parsed[i]}, {camera_angles[i % len(camera_angles)]}, vertical 9:16, cinematic lighting, high detail, no text, no watermark"
-                for i in range(SCENE_COUNT)
-            ]
-    except Exception as e:
-        print("Scene prompt fallback:", e, flush=True)
-    return fallback
+Create a complete 48-second vertical YouTube Short plan in strict JSON format with:
+1. "title": Catchy Hindi YouTube Shorts title with #shorts (under 85 chars).
+2. "beats": An array of EXACTLY {SCENE_COUNT} objects. Each object represents one 6-second shot in chronological order (Beat 1 = strong 3-second hook "रुकिए, क्या आप जानते हैं...", Beats 2 to {SCENE_COUNT-1} = clear story/points, Beat {SCENE_COUNT} = memorable takeaway + CTA).
+Each beat object MUST have:
+- "narration_hi": 1 to 2 crisp, natural Hindi sentences (~14-18 words) to be spoken in this 6-second shot.
+- "image_prompt_en": A highly detailed, concrete English visual prompt (35-55 words) depicting the EXACT scene, characters, objects, and setting described in "narration_hi" (NOT generic space/galaxy images unless the topic itself is space!). Include:
+  * Specific camera angle & framing (e.g. "low-angle wide shot", "macro close-up", "over-the-shoulder perspective", "cinematic medium shot").
+  * Rich lighting & style ("photorealistic 3D cinematic illustration, warm golden-amber highlights, volumetric light rays, deep shadows, 9:16 vertical framing").
+  * Explicit negative guard at the end: "no text, no watermark, no borders".
+
+Return ONLY valid JSON. No markdown fences, no commentary.
+""".strip()
+
+    resp = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt_req,
+        config={"response_mime_type": "application/json"},
+    )
+    data = _parse_json_block(resp.text)
+    raw_beats = data.get("beats") or []
+    if len(raw_beats) < SCENE_COUNT:
+        raise RuntimeError(f"Expected {SCENE_COUNT} beats from Gemini, got {len(raw_beats)}")
+
+    narration_lines = []
+    image_prompts = []
+    for i in range(SCENE_COUNT):
+        b = raw_beats[i]
+        hi = _clean_line(b.get("narration_hi", ""))
+        en = re.sub(r"\s+", " ", (b.get("image_prompt_en") or "")).strip()
+        if not hi or len(en) < 15:
+            raise RuntimeError(f"Beat {i+1} incomplete in Gemini JSON")
+        if "no text" not in en.lower():
+            en += ", vertical 9:16, cinematic lighting, high detail, no text, no watermark"
+        narration_lines.append(hi)
+        image_prompts.append(en)
+
+    title = (data.get("title") or f"{chosen_topic[:55]} #shorts").strip()
+    full_script = " ".join(narration_lines)
+
+    print(f"Chosen Topic: {chosen_topic}", flush=True)
+    for idx, (h, p) in enumerate(zip(narration_lines, image_prompts), 1):
+        print(f"  Beat {idx} HI: {h}", flush=True)
+        print(f"  Beat {idx} PROMPT: {p}", flush=True)
+
+    return title, chosen_topic, full_script, image_prompts
 
 
 def _valid_pil(img):
     if img is None:
         return False
     arr = np.asarray(img, dtype=np.float32)
-    return arr.ndim == 3 and arr.shape[2] == 3 and arr.shape[0] >= 120 and arr.shape[1] >= 120 and float(np.std(arr)) >= 14.0
+    return arr.ndim == 3 and arr.shape[2] == 3 and arr.shape[0] >= 256 and arr.shape[1] >= 256 and float(np.std(arr)) >= 14.0
 
 
 def _fit_vertical_canvas(im, cw, ch):
@@ -208,25 +205,26 @@ def _fit_vertical_canvas(im, cw, ch):
     left = max(0, (nw - cw) // 2)
     top = max(0, (nh - ch) // 2)
     cropped = resized.crop((left, top, left + cw, top + ch))
-    cropped = ImageEnhance.Contrast(cropped).enhance(1.13)
-    cropped = ImageEnhance.Color(cropped).enhance(1.14)
+    cropped = ImageEnhance.Contrast(cropped).enhance(1.12)
+    cropped = ImageEnhance.Color(cropped).enhance(1.13)
+    cropped = ImageEnhance.Sharpness(cropped).enhance(1.08)
     arr = np.asarray(cropped, dtype=np.float32)
     yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32)
     vx = (xx - cw * 0.5) / (cw * 0.5)
     vy = (yy - ch * 0.5) / (ch * 0.5)
-    vig = np.clip(1.0 - 0.22 * (vx ** 2 + vy ** 2), 0.72, 1.0)[..., None]
+    vig = np.clip(1.0 - 0.20 * (vx ** 2 + vy ** 2), 0.75, 1.0)[..., None]
     return np.clip(arr * vig, 0, 255).astype(np.uint8)
 
 
-def _fetch_url_image(url, timeout=45, headers=None):
+def _fetch_url_image(url, timeout=55, headers=None):
     req = urllib.request.Request(
         url,
-        headers=headers or {"User-Agent": "Mozilla/5.0 (compatible; ShortsPipeline/1.0)"},
+        headers=headers or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = resp.read()
-        if len(data) < 2000:
-            raise ValueError("Empty or tiny image response")
+        if len(data) < 4000:
+            raise ValueError("Image payload too small")
         return Image.open(io.BytesIO(data)).convert("RGB")
 
 
@@ -247,7 +245,7 @@ def _try_hf_image(prompt, cw, ch):
                 headers={"Authorization": f"Bearer {hf_key}", "Content-Type": "application/json", "Accept": "image/png"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=55) as resp:
+            with urllib.request.urlopen(req, timeout=60) as resp:
                 im = Image.open(io.BytesIO(resp.read())).convert("RGB")
                 if _valid_pil(im):
                     return _fit_vertical_canvas(im, cw, ch)
@@ -294,63 +292,44 @@ def _try_gemini_image(client, prompt, cw, ch):
 
 
 def _try_pollinations_image(prompt, cw, ch, seed):
-    encoded = urllib.parse.quote(prompt[:450])
+    encoded = urllib.parse.quote(prompt[:480])
     for model_name in ["flux", "turbo"]:
-        url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true&model={model_name}"
-        try:
-            im = _fetch_url_image(url, timeout=50)
-            if _valid_pil(im):
-                return _fit_vertical_canvas(im, cw, ch)
-        except Exception as e:
-            print(f"Pollinations ({model_name}) skip: {e}", flush=True)
+        for attempt in range(2):
+            url = (
+                f"https://image.pollinations.ai/prompt/{encoded}"
+                f"?width=768&height=1344&seed={seed + attempt * 17}&nologo=true&enhance=true&model={model_name}"
+            )
+            try:
+                im = _fetch_url_image(url, timeout=60)
+                if _valid_pil(im):
+                    return _fit_vertical_canvas(im, cw, ch)
+            except Exception as e:
+                print(f"Pollinations ({model_name}, try {attempt+1}) skip: {e}", flush=True)
+                time.sleep(2.0)
     return None
 
 
-def _try_nasa_image(query_txt, cw, ch, used_hrefs):
-    queries = [f"{query_txt}", "space nebula galaxy", "planets cosmos astronomy", "deep space stars"]
-    for q_raw in queries:
-        q = urllib.parse.quote(q_raw.strip()[:80])
-        api_url = f"https://images-api.nasa.gov/search?q={q}&media_type=image"
-        try:
-            req = urllib.request.Request(api_url, headers={"User-Agent": "ShortsPipeline/1.0"})
-            with urllib.request.urlopen(req, timeout=25) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            items = (data.get("collection") or {}).get("items") or []
-            random.shuffle(items)
-            for it in items[:16]:
-                links = it.get("links") or []
-                href = next((lk.get("href") for lk in links if lk.get("href") and lk.get("href") not in used_hrefs), None)
-                if href:
-                    im = _fetch_url_image(href, timeout=30)
-                    if _valid_pil(im):
-                        used_hrefs.add(href)
-                        return _fit_vertical_canvas(im, cw, ch)
-        except Exception as e:
-            print(f"NASA skip ({q_raw}): {e}", flush=True)
-    return None
-
-
-def get_scenes(client, topic, lines):
-    print(f"STEP 2: Generating {SCENE_COUNT} UNIQUE AI scenes (1 image per shot, zero repeats)", flush=True)
-    cw, ch = int(FRAME_W * 1.24), int(FRAME_H * 1.24)
-    prompts = _build_scene_prompts(client, topic, lines)
-    used_nasa = set()
+def generate_prompt_images(client, prompts):
+    """Generates one custom AI image per prompt. NO unrelated NASA space photos!"""
+    print(f"STEP 2: Generating {len(prompts)} Custom Prompt-Matched AI Images (HF -> Gemini -> Pollinations)", flush=True)
+    cw, ch = int(FRAME_W * 1.22), int(FRAME_H * 1.22)
     out = []
-    for i in range(SCENE_COUNT):
-        arr = _try_hf_image(prompts[i], cw, ch)
+    base_seed = int(time.time()) % 100000
+    for i, prompt in enumerate(prompts):
+        arr = _try_hf_image(prompt, cw, ch)
         source = "HuggingFace"
         if arr is None:
-            arr = _try_gemini_image(client, prompts[i], cw, ch)
+            arr = _try_gemini_image(client, prompt, cw, ch)
             source = "Gemini"
         if arr is None:
-            arr = _try_pollinations_image(prompts[i], cw, ch, seed=3030 + i * 73)
+            arr = _try_pollinations_image(prompt, cw, ch, seed=base_seed + i * 97)
             source = "Pollinations"
         if arr is None:
-            arr = _try_nasa_image(topic, cw, ch, used_nasa)
-            source = "NASA"
-        if arr is None:
-            raise RuntimeError(f"Scene {i+1} image generation failed across all providers")
-        print(f"Scene {i+1}/{SCENE_COUNT}: {source} OK", flush=True)
+            raise RuntimeError(
+                f"Scene {i+1} prompt image failed on HF, Gemini, and Pollinations. "
+                "Check HF_TOKEN or GEMINI_API_KEY billing/quota so prompt-to-image generation succeeds."
+            )
+        print(f"Scene {i+1}/{len(prompts)}: {source} prompt-matched image OK", flush=True)
         out.append(arr)
     return out
 
@@ -377,11 +356,10 @@ def get_voice(text, out_mp3="voiceover.mp3"):
 
 
 def get_bgm(out_mp3="bgm.mp3"):
-    print("STEP 4: Rich Audible Devotional/Cinematic Background Music", flush=True)
+    print("STEP 4: Audible Warm Devotional/Cinematic Background Music", flush=True)
     sr = 24000
     t = np.linspace(0, TARGET_DURATION, int(TARGET_DURATION * sr), endpoint=False)
 
-    # Warm Sa-Pa-Sa tanpura/pad chord (C3=130.81Hz, G3=196.00Hz, C4=261.63Hz, E4=329.63Hz)
     pad = (
         0.22 * np.sin(2 * math.pi * 130.81 * t + 0.15 * np.sin(2 * math.pi * 0.4 * t))
         + 0.16 * np.sin(2 * math.pi * 196.00 * t)
@@ -389,7 +367,6 @@ def get_bgm(out_mp3="bgm.mp3"):
         + 0.08 * np.sin(2 * math.pi * 329.63 * t)
     ) * (0.78 + 0.22 * np.sin(2 * math.pi * 0.25 * t))
 
-    # Gentle temple/cosmic bell-chime arpeggio notes every 2.0 seconds so BGM feels alive & musical
     notes = [523.25, 659.25, 587.33, 493.88, 523.25, 392.00, 440.00, 493.88]
     step_dur = 2.0
     step_idx = np.floor(t / step_dur).astype(int)
@@ -401,9 +378,7 @@ def get_bgm(out_mp3="bgm.mp3"):
         + 0.35 * np.sin(2 * math.pi * (freqs * 2.0) * local_t)
     )
 
-    # Soft rhythmic pulse heartbeat
     pulse = 0.07 * (np.clip(np.sin(2 * math.pi * 1.0 * t), 0.0, 1.0) ** 3) * np.sin(2 * math.pi * 65.41 * t)
-
     env = np.clip(t / 1.5, 0, 1) * np.clip((TARGET_DURATION - t) / 2.0, 0, 1)
     mix = np.tanh((pad + chimes + pulse) * env * 1.35) * 0.85
 
@@ -434,7 +409,6 @@ def _shot_clip(arr, idx):
 
     def frame(t):
         raw_p = min(1.0, max(0.0, t / max(SHOT_DURATION, 1e-5)))
-        # Cosine ease-in-out for slow, hypnotic, buttery-smooth camera movement
         p = 0.5 - 0.5 * math.cos(math.pi * raw_p)
         z = z0 + (z1 - z0) * p
         cw, ch = min(sw, max(64, int(FRAME_W / z))), min(sh, max(64, int(FRAME_H / z)))
@@ -449,12 +423,10 @@ def _shot_clip(arr, idx):
 
 
 def render_video(scenes, vo_path, bgm_path, out_mp4="final_short.mp4"):
-    print(f"STEP 5: Rendering 9:16 1080x1920 Video ({len(scenes)} unique slow-motion shots)", flush=True)
-    # 1-to-1 mapping: each shot uses its own unique image (no repeated scenes!)
+    print(f"STEP 5: Rendering 9:16 1080x1920 Video ({len(scenes)} unique shots)", flush=True)
     clips = [_shot_clip(scenes[i], i) for i in range(len(scenes))]
     vid = concatenate_videoclips(clips, method="chain").set_duration(TARGET_DURATION)
     vc = _fit_aud(vo_path, TARGET_DURATION).volumex(1.20)
-    # Clearly audible warm background music bed balanced beneath Hindi narration
     bc = _fit_aud(bgm_path, TARGET_DURATION).volumex(0.32)
     try:
         vid = vid.set_audio(CompositeAudioClip([vc, bc]))
@@ -527,7 +499,7 @@ def upload_yt(out_mp4, topic, title):
     body = {
         "snippet": {
             "title": title[:95],
-            "description": f"{topic} — रोचक जानकारी और कथाएं।\n\n#shorts #facts #viral",
+            "description": f"{topic} — अनसुने प्रसंग और रोचक तथ्य।\n\n#shorts #facts #viral",
             "tags": ["shorts", "facts", "hindi", "viral"],
             "categoryId": "27",
         },
@@ -541,10 +513,8 @@ def upload_yt(out_mp4, topic, title):
 
 def run_loop(output_mp4="final_short.mp4", **kwargs):
     client = get_client()
-    title, topic, script = guard("Story", lambda: get_story(client))
-    lines = [s.strip() for s in re.split(r"[.!?।]+", script) if len(s.strip()) > 3] or [script]
-    print(f"Topic: {topic} | {TARGET_DURATION}s | {SCENE_COUNT} unique slow-motion shots", flush=True)
-    scenes = guard("Scenes", lambda: get_scenes(client, topic, lines), tries=2)
+    title, topic, script, prompts = guard("StoryAndPrompts", lambda: generate_fresh_story_and_prompts(client))
+    scenes = guard("PromptImages", lambda: generate_prompt_images(client, prompts), tries=2)
     vo = guard("Voice", lambda: get_voice(script))
     bgm = guard("BGM", lambda: get_bgm())
     guard("Render", lambda: render_video(scenes, vo, bgm, output_mp4))
@@ -557,6 +527,7 @@ def run_loop(output_mp4="final_short.mp4", **kwargs):
         "topic": topic,
         "title": title,
         "script": script,
+        "prompts": prompts,
         "duration": TARGET_DURATION,
         "shots": len(scenes),
         "scenes": len(scenes),
