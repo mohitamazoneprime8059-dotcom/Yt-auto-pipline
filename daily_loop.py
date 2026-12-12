@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 import wave
 
-print("DAILY_LOOP_V3 PIPELINE STARTING", flush=True)
+print("DAILY_LOOP PIPELINE STARTING", flush=True)
 
 for pkg in [
     "numpy",
@@ -40,7 +40,7 @@ from moviepy.editor import (
     concatenate_audioclips,
     concatenate_videoclips,
 )
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+from PIL import Image, ImageEnhance
 
 TARGET_DURATION = float(os.environ.get("TARGET_DURATION", "48.0"))
 SCENE_COUNT = int(os.environ.get("SCENE_COUNT", "8"))
@@ -112,10 +112,8 @@ def _clean_line(txt):
 
 def _parse_json_block(raw_text):
     txt = (raw_text or "").strip()
-    # Strip markdown code fences if present
     txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
     decoder = json.JSONDecoder()
-    # Find the first '{' and decode ONLY the first valid JSON object (ignores Extra data!)
     idx = txt.find("{")
     while idx != -1:
         try:
@@ -140,6 +138,7 @@ Return ONE single valid JSON object with:
 Each beat must have:
 - "narration_hi": 1-2 natural Hindi sentences (~14-18 words).
 - "image_prompt_en": Concrete English visual prompt (35-50 words) matching the exact beat, with camera shot, warm cinematic lighting, traditional/appropriate attire and setting, vertical 9:16, no text, no watermark, no nudity, no abstract patterns.
+- "search_tag": 2-4 simple English keywords for stock photo search (e.g. "hindu temple india", "ganga river varanasi", "diya lamp prayer").
 
 Output ONLY one JSON object and nothing else.
 """.strip()
@@ -150,20 +149,23 @@ Output ONLY one JSON object and nothing else.
     if len(beats) < SCENE_COUNT:
         raise RuntimeError(f"Expected {SCENE_COUNT} beats, got {len(beats)}")
 
-    lines, prompts = [], []
+    lines, prompts, tags = [], [], []
     for i in range(SCENE_COUNT):
         b = beats[i]
         hi = _clean_line(b.get("narration_hi", ""))
         en = re.sub(r"\s+", " ", (b.get("image_prompt_en") or "")).strip()
+        tag = re.sub(r"[^a-zA-Z0-9 ]+", " ", (b.get("search_tag") or "")).strip()
+        tag = re.sub(r"\s+", " ", tag)[:60] or "india temple golden light"
         if not hi or len(en) < 15:
             raise RuntimeError(f"Beat {i+1} missing fields")
         if "no text" not in en.lower():
             en += ", vertical 9:16, cinematic lighting, no text, no watermark"
         lines.append(hi)
         prompts.append(en)
+        tags.append(tag)
 
     title = (data.get("title") or f"{topic[:55]} #shorts").strip()
-    return title, topic, " ".join(lines), prompts
+    return title, topic, " ".join(lines), prompts, tags
 
 
 def _valid_pil(img):
@@ -182,9 +184,24 @@ def _fit_canvas(im, cw, ch):
     left = max(0, (nw - cw) // 2)
     top = max(0, (nh - ch) // 2)
     cropped = resized.crop((left, top, left + cw, top + ch))
-    cropped = ImageEnhance.Contrast(cropped).enhance(1.10)
-    cropped = ImageEnhance.Color(cropped).enhance(1.10)
+    cropped = ImageEnhance.Contrast(cropped).enhance(1.12)
+    cropped = ImageEnhance.Color(cropped).enhance(1.12)
     return np.asarray(cropped, dtype=np.uint8)
+
+
+def _download_image(url, timeout=30):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+        if len(data) < 6000:
+            return None
+        return Image.open(io.BytesIO(data)).convert("RGB")
 
 
 def _try_hf_image(prompt, cw, ch):
@@ -238,53 +255,165 @@ def _try_gemini_image(client, prompt, cw, ch):
     return None
 
 
+def _try_pexels_image(tag, cw, ch, page=1):
+    api_key = (os.environ.get("PEXELS_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    try:
+        q = urllib.parse.quote(tag)
+        url = f"https://api.pexels.com/v1/search?query={q}&per_page=5&page={page}&orientation=portrait"
+        req = urllib.request.Request(url, headers={"Authorization": api_key, "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        photos = data.get("photos") or []
+        for ph in photos:
+            src = ph.get("src") or {}
+            img_url = src.get("large2x") or src.get("portrait") or src.get("large")
+            if img_url:
+                im = _download_image(img_url, timeout=25)
+                if _valid_pil(im):
+                    return _fit_canvas(im, cw, ch)
+    except Exception as e:
+        print(f"[IMG] Pexels skip: {e}", flush=True)
+    return None
+
+
+def _try_pixabay_image(tag, cw, ch, page=1):
+    api_key = (os.environ.get("PIXABAY_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    try:
+        q = urllib.parse.quote(tag)
+        url = f"https://pixabay.com/api/?key={api_key}&q={q}&image_type=photo&per_page=5&page={page}&safesearch=true"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        hits = data.get("hits") or []
+        for h in hits:
+            img_url = h.get("largeImageURL") or h.get("webformatURL")
+            if img_url:
+                im = _download_image(img_url, timeout=25)
+                if _valid_pil(im):
+                    return _fit_canvas(im, cw, ch)
+    except Exception as e:
+        print(f"[IMG] Pixabay skip: {e}", flush=True)
+    return None
+
+
+def _try_openverse_image(tag, cw, ch, page=1):
+    """Free open-license media API (no API key required)."""
+    try:
+        q = urllib.parse.quote(tag)
+        url = f"https://api.openverse.org/v1/images/?q={q}&page={page}&page_size=5"
+        req = urllib.request.Request(url, headers={"User-Agent": "DailyLoopShorts/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        results = data.get("results") or []
+        for r in results:
+            img_url = r.get("url") or r.get("thumbnail")
+            if img_url:
+                im = _download_image(img_url, timeout=25)
+                if _valid_pil(im):
+                    return _fit_canvas(im, cw, ch)
+    except Exception as e:
+        print(f"[IMG] Openverse skip: {e}", flush=True)
+    return None
+
+
+def _try_loremflickr_image(tag, cw, ch, lock):
+    """Free keyword photo endpoint fallback."""
+    words = [w for w in re.findall(r"[a-zA-Z]+", tag.lower()) if len(w) > 2][:3] or ["india", "temple"]
+    kw = urllib.parse.quote(",".join(words))
+    url = f"https://loremflickr.com/{cw}/{ch}/{kw}?lock={lock}"
+    try:
+        im = _download_image(url, timeout=25)
+        if _valid_pil(im):
+            return _fit_canvas(im, cw, ch)
+    except Exception as e:
+        print(f"[IMG] LoremFlickr skip: {e}", flush=True)
+    return None
+
+
+def _try_wikimedia_image(query, cw, ch):
+    try:
+        q = urllib.parse.quote(query)
+        api_url = f"https://commons.wikimedia.org/w/api.php?action=query&list=search&srnamespace=6&srlimit=6&format=json&srsearch={q}"
+        req = urllib.request.Request(api_url, headers={"User-Agent": "DailyLoopVideoBot/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        items = (data.get("query") or {}).get("search") or []
+        for it in items:
+            title = it.get("title") or ""
+            if not title:
+                continue
+            info_url = (
+                "https://commons.wikimedia.org/w/api.php?action=query&titles="
+                + urllib.parse.quote(title)
+                + "&prop=imageinfo&iiprop=url&iiurlwidth=1080&format=json"
+            )
+            ireq = urllib.request.Request(info_url, headers={"User-Agent": "DailyLoopVideoBot/1.0"})
+            with urllib.request.urlopen(ireq, timeout=20) as iresp:
+                idata = json.loads(iresp.read().decode("utf-8", errors="ignore"))
+            pages = (idata.get("query") or {}).get("pages") or {}
+            for _, pdata in pages.items():
+                for info in pdata.get("imageinfo") or []:
+                    img_url = info.get("thumburl") or info.get("url")
+                    if img_url and not img_url.lower().endswith(".svg"):
+                        im = _download_image(img_url, timeout=30)
+                        if _valid_pil(im):
+                            return _fit_canvas(im, cw, ch)
+    except Exception as e:
+        print(f"[IMG] Wikimedia skip: {e}", flush=True)
+    return None
+
+
 def _try_pollinations_image(prompt, cw, ch, seed):
-    encoded = urllib.parse.quote(prompt[:420])
+    short_p = re.sub(r"[^a-zA-Z0-9 ,.-]", " ", prompt)
+    short_p = re.sub(r"\s+", " ", short_p).strip()[:200] or "Indian temple sacred river golden light"
+    encoded = urllib.parse.quote(short_p)
     url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true&model=flux"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            data = resp.read()
-            if len(data) < 5000:
-                return None
-            im = Image.open(io.BytesIO(data)).convert("RGB")
-            if _valid_pil(im):
-                return _fit_canvas(im, cw, ch)
+        im = _download_image(url, timeout=45)
+        if _valid_pil(im):
+            return _fit_canvas(im, cw, ch)
     except Exception as e:
         print(f"[IMG] Pollinations skip: {e}", flush=True)
     return None
 
 
-def _clean_card_fallback(idx, topic, cw, ch):
-    """Clean dark gradient frame with scene label (no abstract rays/dots or random images)."""
-    palettes = [(18, 22, 34), (28, 20, 16), (16, 28, 26), (24, 18, 32)]
-    bg = palettes[idx % len(palettes)]
-    img = Image.new("RGB", (cw, ch), bg)
-    draw = ImageDraw.Draw(img)
-    draw.rectangle([int(cw * 0.08), int(ch * 0.25), int(cw * 0.92), int(ch * 0.75)], outline=(212, 175, 55), width=4)
-    font = ImageFont.load_default()
-    draw.text((int(cw * 0.14), int(ch * 0.44)), f"Scene {idx+1} / {SCENE_COUNT}", fill=(255, 215, 100), font=font)
-    draw.text((int(cw * 0.14), int(ch * 0.50)), topic[:45], fill=(235, 235, 235), font=font)
-    return np.asarray(img, dtype=np.uint8)
-
-
-def generate_scene_images(client, prompts, topic):
+def generate_scene_images(client, prompts, tags, topic):
     cw, ch = int(FRAME_W * 1.18), int(FRAME_H * 1.18)
     frames = []
     sources = []
     seed = int(time.time()) % 100000
-    for i, p in enumerate(prompts):
-        arr = _try_hf_image(p, cw, ch)
-        src = "HF"
+    fallback_tags = [
+        "hindu temple india architecture",
+        "ganga river varanasi india",
+        "indian heritage monument sunset",
+        "ancient temple sculpture india",
+    ]
+    for i, (p, t) in enumerate(zip(prompts, tags)):
+        q_tag = t or fallback_tags[i % len(fallback_tags)]
+        candidates = [
+            ("HF", lambda: _try_hf_image(p, cw, ch)),
+            ("Gemini", lambda: _try_gemini_image(client, p, cw, ch)),
+            ("Pexels", lambda: _try_pexels_image(q_tag, cw, ch, page=(i % 3) + 1)),
+            ("Pixabay", lambda: _try_pixabay_image(q_tag, cw, ch, page=(i % 3) + 1)),
+            ("Openverse", lambda: _try_openverse_image(q_tag, cw, ch, page=(i % 3) + 1)),
+            ("Wikimedia", lambda: _try_wikimedia_image(q_tag, cw, ch)),
+            ("LoremFlickr", lambda: _try_loremflickr_image(q_tag, cw, ch, lock=seed + i * 13)),
+            ("Pollinations", lambda: _try_pollinations_image(p, cw, ch, seed=seed + i * 31)),
+        ]
+        arr = None
+        src = "CleanDarkFrame"
+        for name, fn in candidates:
+            arr = fn()
+            if arr is not None:
+                src = name
+                break
         if arr is None:
-            arr = _try_gemini_image(client, p, cw, ch)
-            src = "Gemini"
-        if arr is None:
-            arr = _try_pollinations_image(p, cw, ch, seed + i * 31)
-            src = "Pollinations"
-        if arr is None:
-            arr = _clean_card_fallback(i, topic, cw, ch)
-            src = "CleanCardFallback"
+            bg = [(18, 22, 34), (28, 20, 16), (16, 28, 26), (24, 18, 32)][i % 4]
+            arr = np.full((ch, cw, 3), bg, dtype=np.uint8)
         print(f"[SCENE {i+1}/{len(prompts)}] source={src}", flush=True)
         frames.append(arr)
         sources.append(src)
@@ -414,8 +543,8 @@ def maybe_upload_youtube(video_path, title, description):
 
 def main():
     client = get_client()
-    title, topic, full_script, prompts = generate_story_and_prompts(client)
-    scenes, sources = generate_scene_images(client, prompts, topic)
+    title, topic, full_script, prompts, tags = generate_story_and_prompts(client)
+    scenes, sources = generate_scene_images(client, prompts, tags, topic)
     vo = get_voice(full_script, "voiceover.mp3")
     bgm = get_bgm("bgm.mp3")
     out_mp4 = render_video(scenes, vo, bgm, "final_short.mp4")
