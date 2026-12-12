@@ -102,12 +102,23 @@ def _generate_text(client, contents, json_mode=False):
 
 
 def _clean_line(txt):
-    s = re.sub(r"[*#\[\]()\"“”]", "", txt or "").strip()
+    if isinstance(txt, list):
+        txt = " ".join(str(x) for x in txt)
+    s = re.sub(r"[*#\[\]()\"“”]", "", str(txt or "")).strip()
     s = re.sub(r"^[0-9.\-*#\s]+", "", s).strip()
     s = re.sub(r"\s+", " ", s).strip()
     if s and s[-1] not in ".!?।":
         s += "।"
     return s
+
+
+def _to_clean_str(val, fallback=""):
+    if isinstance(val, list):
+        val = " ".join(str(x) for x in val if x is not None)
+    elif val is not None and not isinstance(val, str):
+        val = str(val)
+    s = re.sub(r"\s+", " ", (val or "")).strip()
+    return s if s else fallback
 
 
 def _parse_json_block(raw_text):
@@ -138,7 +149,7 @@ Return ONE single valid JSON object with:
 Each beat must have:
 - "narration_hi": 1-2 natural Hindi sentences (~14-18 words).
 - "image_prompt_en": Concrete English visual prompt (35-50 words) matching the exact beat, with camera shot, warm cinematic lighting, traditional/appropriate attire and setting, vertical 9:16, no text, no watermark, no nudity, no abstract patterns.
-- "search_tag": 2-4 simple English keywords for stock photo search (e.g. "hindu temple india", "ganga river varanasi", "diya lamp prayer").
+- "search_tag": 2-4 simple English keywords as a single string (e.g. "hindu temple india").
 
 Output ONLY one JSON object and nothing else.
 """.strip()
@@ -151,10 +162,11 @@ Output ONLY one JSON object and nothing else.
 
     lines, prompts, tags = [], [], []
     for i in range(SCENE_COUNT):
-        b = beats[i]
+        b = beats[i] if isinstance(beats[i], dict) else {}
         hi = _clean_line(b.get("narration_hi", ""))
-        en = re.sub(r"\s+", " ", (b.get("image_prompt_en") or "")).strip()
-        tag = re.sub(r"[^a-zA-Z0-9 ]+", " ", (b.get("search_tag") or "")).strip()
+        en = _to_clean_str(b.get("image_prompt_en"), "")
+        raw_tag = _to_clean_str(b.get("search_tag"), "india temple golden light")
+        tag = re.sub(r"[^a-zA-Z0-9 ]+", " ", raw_tag).strip()
         tag = re.sub(r"\s+", " ", tag)[:60] or "india temple golden light"
         if not hi or len(en) < 15:
             raise RuntimeError(f"Beat {i+1} missing fields")
@@ -164,7 +176,8 @@ Output ONLY one JSON object and nothing else.
         prompts.append(en)
         tags.append(tag)
 
-    title = (data.get("title") or f"{topic[:55]} #shorts").strip()
+    raw_title = _to_clean_str(data.get("title"), f"{topic[:55]} #shorts")
+    title = raw_title[:95]
     return title, topic, " ".join(lines), prompts, tags
 
 
@@ -301,7 +314,6 @@ def _try_pixabay_image(tag, cw, ch, page=1):
 
 
 def _try_openverse_image(tag, cw, ch, page=1):
-    """Free open-license media API (no API key required)."""
     try:
         q = urllib.parse.quote(tag)
         url = f"https://api.openverse.org/v1/images/?q={q}&page={page}&page_size=5"
@@ -321,7 +333,6 @@ def _try_openverse_image(tag, cw, ch, page=1):
 
 
 def _try_loremflickr_image(tag, cw, ch, lock):
-    """Free keyword photo endpoint fallback."""
     words = [w for w in re.findall(r"[a-zA-Z]+", tag.lower()) if len(w) > 2][:3] or ["india", "temple"]
     kw = urllib.parse.quote(",".join(words))
     url = f"https://loremflickr.com/{cw}/{ch}/{kw}?lock={lock}"
