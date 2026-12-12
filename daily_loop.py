@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 import wave
 
-print("DAILY_LOOP PIPELINE STARTING", flush=True)
+print("DAILY_LOOP_V3 PIPELINE STARTING", flush=True)
 
 for pkg in [
     "numpy",
@@ -112,10 +112,20 @@ def _clean_line(txt):
 
 def _parse_json_block(raw_text):
     txt = (raw_text or "").strip()
-    m = re.search(r"\{[\s\S]*\}", txt)
-    if not m:
-        raise ValueError("No JSON object found in response")
-    return json.loads(m.group(0))
+    # Strip markdown code fences if present
+    txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
+    decoder = json.JSONDecoder()
+    # Find the first '{' and decode ONLY the first valid JSON object (ignores Extra data!)
+    idx = txt.find("{")
+    while idx != -1:
+        try:
+            obj, _ = decoder.raw_decode(txt[idx:])
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        idx = txt.find("{", idx + 1)
+    raise ValueError("Could not parse valid JSON object from Gemini output")
 
 
 def generate_story_and_prompts(client):
@@ -124,14 +134,14 @@ def generate_story_and_prompts(client):
 You are a Hindi YouTube Shorts director.
 Topic: "{topic}"
 
-Return strict JSON with:
+Return ONE single valid JSON object with:
 1. "title": Catchy Hindi title with #shorts (under 80 chars).
 2. "beats": Array of EXACTLY {SCENE_COUNT} objects for a 48-second 9:16 short.
 Each beat must have:
 - "narration_hi": 1-2 natural Hindi sentences (~14-18 words).
 - "image_prompt_en": Concrete English visual prompt (35-50 words) matching the exact beat, with camera shot, warm cinematic lighting, traditional/appropriate attire and setting, vertical 9:16, no text, no watermark, no nudity, no abstract patterns.
 
-JSON only.
+Output ONLY one JSON object and nothing else.
 """.strip()
 
     resp = _generate_text(client, contents=req, json_mode=True)
@@ -261,6 +271,7 @@ def _clean_card_fallback(idx, topic, cw, ch):
 def generate_scene_images(client, prompts, topic):
     cw, ch = int(FRAME_W * 1.18), int(FRAME_H * 1.18)
     frames = []
+    sources = []
     seed = int(time.time()) % 100000
     for i, p in enumerate(prompts):
         arr = _try_hf_image(p, cw, ch)
@@ -276,7 +287,8 @@ def generate_scene_images(client, prompts, topic):
             src = "CleanCardFallback"
         print(f"[SCENE {i+1}/{len(prompts)}] source={src}", flush=True)
         frames.append(arr)
-    return frames
+        sources.append(src)
+    return frames, sources
 
 
 async def _tts_save(text, voice, rate, path):
@@ -403,7 +415,7 @@ def maybe_upload_youtube(video_path, title, description):
 def main():
     client = get_client()
     title, topic, full_script, prompts = generate_story_and_prompts(client)
-    scenes = generate_scene_images(client, prompts, topic)
+    scenes, sources = generate_scene_images(client, prompts, topic)
     vo = get_voice(full_script, "voiceover.mp3")
     bgm = get_bgm("bgm.mp3")
     out_mp4 = render_video(scenes, vo, bgm, "final_short.mp4")
@@ -414,6 +426,7 @@ def main():
         "topic": topic,
         "title": title,
         "scenes": len(scenes),
+        "image_sources": sources,
         "video_file": out_mp4,
         "youtube_video_id": yt_id,
     }
