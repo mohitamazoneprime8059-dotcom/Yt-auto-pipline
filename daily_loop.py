@@ -49,8 +49,10 @@ FRAME_W, FRAME_H = 1080, 1920
 SHOT_DURATION = TARGET_DURATION / max(SCENE_COUNT, 1)
 
 TEXT_MODELS = [
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
     "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
 ]
 
 VOICES = [
