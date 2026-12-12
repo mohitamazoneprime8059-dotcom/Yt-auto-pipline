@@ -1,46 +1,65 @@
 name: Daily Video Loop
 
 on:
-  workflow_dispatch:
   schedule:
-    - cron: "30 4 * * *"
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+    inputs:
+      video_topic:
+        description: "Optional topic override"
+        required: false
+        default: ""
+      target_duration:
+        description: "Target duration in seconds"
+        required: false
+        default: "48.0"
+      scene_count:
+        description: "Number of scenes"
+        required: false
+        default: "8"
 
 permissions:
   contents: write
 
 jobs:
-  run-daily-video:
+  build-and-run:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg imagemagick
 
       - name: Run daily loop
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          YT_TOKEN_B64: ${{ secrets.YT_TOKEN_B64 }}
-          TREND_GEO: IN
-          YT_PRIVACY: private
+          YT_PRIVACY: ${{ secrets.YT_PRIVACY }}
+          VIDEO_TOPIC: ${{ github.event.inputs.video_topic }}
+          TARGET_DURATION: ${{ github.event.inputs.target_duration }}
+          SCENE_COUNT: ${{ github.event.inputs.scene_count }}
         run: python daily_loop.py
 
-      - name: Upload video artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: daily-short-video
-          path: |
-            final_short.mp4
-            latest_run_summary.json
-          if-no-files-found: ignore
-          
+      - name: Commit outputs if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --staged --quiet; then
+            git commit -m "Update daily loop outputs"
+            git push
+          fi
