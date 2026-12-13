@@ -30,6 +30,7 @@ for pkg in [
 import edge_tts
 import numpy as np
 from google import genai
+from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -527,9 +528,9 @@ def render_video(scenes, vo_path, bgm_path, out_mp4="final_short.mp4"):
 
 
 def upload_to_youtube(video_path, title, topic):
-    client_id = (os.environ.get("YT_CLIENT_ID") or "").strip()
-    client_secret = (os.environ.get("YT_CLIENT_SECRET") or "").strip()
-    refresh_token = (os.environ.get("YT_REFRESH_TOKEN") or "").strip()
+    client_id = (os.environ.get("YT_CLIENT_ID") or os.environ.get("YOUTUBE_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("YT_CLIENT_SECRET") or os.environ.get("YOUTUBE_CLIENT_SECRET") or "").strip()
+    refresh_token = (os.environ.get("YT_REFRESH_TOKEN") or os.environ.get("YOUTUBE_REFRESH_TOKEN") or "").strip()
     privacy = (os.environ.get("YT_PRIVACY") or "public").strip().lower()
     if privacy not in {"public", "unlisted", "private"}:
         privacy = "public"
@@ -579,9 +580,15 @@ def upload_to_youtube(video_path, title, topic):
     media = MediaFileUpload(video_path, mimetype="video/mp4", resumable=True)
     request = youtube.videos().insert(part=",".join(body.keys()), body=body, media_body=media)
 
-    response = None
-    while response is None:
-        _, response = request.next_chunk()
+    try:
+        response = None
+        while response is None:
+            _, response = request.next_chunk()
+    except RefreshError as e:
+        raise RuntimeError(
+            "YouTube OAuth RefreshError (invalid_grant): verify YT_CLIENT_ID, YT_CLIENT_SECRET, "
+            "and YT_REFRESH_TOKEN belong to the same GCP project and OAuth Playground session."
+        ) from e
 
     video_id = response.get("id", "")
     print(f"[YT] Uploaded successfully! video_id={video_id}", flush=True)
