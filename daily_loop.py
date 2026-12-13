@@ -516,63 +516,103 @@ def render_video(scenes, vo_path, bgm_path, out_mp4="final_short.mp4"):
     finally:
         for c in clips:
             c.close()
-        vc.close()
-        bc.close()
-        comp_audio.close()
-        vid.close()
+        try:
+            vc.close()
+            bc.close()
+            comp_audio.close()
+            vid.close()
+        except Exception:
+            pass
     return out_mp4
 
 
-def maybe_upload_youtube(video_path, title, description):
-    cid = (os.environ.get("YT_CLIENT_ID") or "").strip()
-    csec = (os.environ.get("YT_CLIENT_SECRET") or "").strip()
-    rtok = (os.environ.get("YT_REFRESH_TOKEN") or "").strip()
-    if not (cid and csec and rtok):
-        print("[YT] YouTube secrets not provided; skipping upload.", flush=True)
-        return None
-    privacy = (os.environ.get("YT_PRIVACY") or "private").strip()
+def upload_to_youtube(video_path, title, topic):
+    client_id = (os.environ.get("YT_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("YT_CLIENT_SECRET") or "").strip()
+    refresh_token = (os.environ.get("YT_REFRESH_TOKEN") or "").strip()
+    privacy = (os.environ.get("YT_PRIVACY") or "public").strip().lower()
+    if privacy not in {"public", "unlisted", "private"}:
+        privacy = "public"
+
+    missing = [
+        name
+        for name, val in [
+            ("YT_CLIENT_ID", client_id),
+            ("YT_CLIENT_SECRET", client_secret),
+            ("YT_REFRESH_TOKEN", refresh_token),
+        ]
+        if not val
+    ]
+    if missing:
+        raise RuntimeError(f"Missing YouTube secrets in environment: {', '.join(missing)}")
+
     creds = Credentials(
         token=None,
-        refresh_token=rtok,
+        refresh_token=refresh_token,
         token_uri="https://oauth2.googleapis.com/token",
-        client_id=cid,
-        client_secret=csec,
+        client_id=client_id,
+        client_secret=client_secret,
         scopes=["https://www.googleapis.com/auth/youtube.upload"],
     )
-    yt = build("youtube", "v3", credentials=creds)
+
+    youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    description = (
+        f"{title}\n\n"
+        f"Topic: {topic}\n"
+        "Daily Hindi Shorts story & heritage facts.\n\n"
+        "#shorts #hindi #facts #story #indianheritage"
+    )[:4900]
+
     body = {
-        "snippet": {"title": title[:100], "description": description, "categoryId": "22"},
-        "status": {"privacyStatus": privacy},
+        "snippet": {
+            "title": title[:95],
+            "description": description,
+            "tags": ["shorts", "hindi", "facts", "story", "india"],
+            "categoryId": "22",
+        },
+        "status": {
+            "privacyStatus": privacy,
+            "selfDeclaredMadeForKids": False,
+        },
     }
-    media = MediaFileUpload(video_path, chunksize=-1, resumable=True)
-    req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
-    res = req.execute()
-    vid_id = res.get("id")
-    print(f"[YT] Uploaded video ID: {vid_id}", flush=True)
-    return vid_id
+
+    media = MediaFileUpload(video_path, mimetype="video/mp4", resumable=True)
+    request = youtube.videos().insert(part=",".join(body.keys()), body=body, media_body=media)
+
+    response = None
+    while response is None:
+        _, response = request.next_chunk()
+
+    video_id = response.get("id", "")
+    print(f"[YT] Uploaded successfully! video_id={video_id}", flush=True)
+    return video_id
+
+
+def write_summary(topic, title, sources, video_id):
+    summary = {
+        "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "topic": topic,
+        "title": title,
+        "scene_sources": sources,
+        "video_path": "final_short.mp4",
+        "youtube_video_id": video_id,
+        "youtube_url": f"https://youtube.com/shorts/{video_id}" if video_id else "",
+    }
+    with open("latest_run_summary.json", "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
 
 
 def main():
     client = get_client()
-    title, topic, full_script, prompts, tags = generate_story_and_prompts(client)
+    title, topic, narration, prompts, tags = generate_story_and_prompts(client)
+    print(f"[STORY] topic={topic!r} title={title!r}", flush=True)
     scenes, sources = generate_scene_images(client, prompts, tags, topic)
-    vo = get_voice(full_script, "voiceover.mp3")
-    bgm = get_bgm("bgm.mp3")
-    out_mp4 = render_video(scenes, vo, bgm, "final_short.mp4")
-    yt_id = maybe_upload_youtube(out_mp4, title, f"{topic}\n\n{full_script}")
-
-    summary = {
-        "status": "ok",
-        "topic": topic,
-        "title": title,
-        "scenes": len(scenes),
-        "image_sources": sources,
-        "video_file": out_mp4,
-        "youtube_video_id": yt_id,
-    }
-    with open("latest_run_summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
-    print("DONE:", json.dumps(summary, ensure_ascii=False), flush=True)
+    vo_path = get_voice(narration, "voiceover.mp3")
+    bgm_path = get_bgm("bgm.mp3")
+    out_mp4 = render_video(scenes, vo_path, bgm_path, "final_short.mp4")
+    video_id = upload_to_youtube(out_mp4, title, topic)
+    write_summary(topic, title, sources, video_id)
+    print("DAILY_LOOP PIPELINE COMPLETED", flush=True)
 
 
 if __name__ == "__main__":
